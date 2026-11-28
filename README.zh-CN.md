@@ -1,19 +1,32 @@
-# ESP32 摄像头、LCD 查看器与监控服务器
+# Sentinel — ESP32-S3 智能门前监控摄像头、AI 服务器与共享看板
 
 [English](README.md) | **简体中文**
 
-本项目由两块 ESP32 开发板和一个 Python 服务器组成：摄像头负责运动触发采集，触摸屏通过局域网查看实时画面，网页端负责设备管理、事件记录、人工复核和可选的 AI 分析。
+Sentinel 是一套低功耗无线运动触发家庭安防系统，结合门前 ESP32-S3 智能摄像头、FastAPI + YOLOv8n + Qwen2.5-VL 云端推理服务（通过 Cloudflare HTTPS 隧道接入）、浏览器/Android 共享看板，以及可选的 2.8 英寸局域网触屏查看器。
 
-[主要功能](#主要功能) · [硬件需求](#硬件参数与环境需求) · [项目架构](#项目架构) · [启动流程](#启动流程) · [日常使用](#日常使用)
+[目录结构](#仓库目录结构) · [主要功能](#主要功能) · [硬件需求](#硬件参数与环境需求) · [项目架构](#项目架构) · [启动流程](#启动流程) · [日常使用](#日常使用)
+
+## 仓库目录结构
+
+| 路径 | 说明 |
+| --- | --- |
+| [`CameraWebServer_Samplecode/`](CameraWebServer_Samplecode/) | **主用无线门前低功耗固件**（Arduino-ESP32）：PIR 深度睡眠唤醒、`OV3660` 640 × 480 原始帧软件 JPEG 编码（5 连拍）+ 5 秒 `INMP441` 录音、Cloudflare HTTPS 上传、30 秒脉冲声光报警与双工 `I2S` 语音对讲（空闲 90 秒保活）。详见 [`SHARED-DASHBOARD.md`](CameraWebServer_Samplecode/SHARED-DASHBOARD.md) 与 [`AUDIO-SETUP.md`](CameraWebServer_Samplecode/AUDIO-SETUP.md)。 |
+| [`firmware/camera/`](firmware/camera/) | 备选模块化摄像头固件配置，支持 1920 × 1080 抓拍、LCD 局域网 MJPEG 实时预览及可选板端人脸身份识别（`V2` 上传协议）。 |
+| [`firmware/lcd_viewer/`](firmware/lcd_viewer/) | 可选 **Waveshare ESP32-S3-Touch-LCD-2.8 V2** 局域网触屏查看器固件（`LVGL 8.3.10`）。 |
+| [`server/`](server/) | FastAPI 接收与监控后台（`main.py`）、`YOLOv8n` + `Qwen2.5-VL-7B` + LoRA 推理进程（`worker.py`）、`behavior_safety.py` 自洽性校验、服务端 `YuNet` + `SFace` 熟人识别（`server_faces.py`）、双向语音对讲（`intercom_api.py`）、Firebase 推送及 35 套自动化测试（`run_tests.py`）。详见 [`AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md)。 |
+| [`docs/architecture/`](docs/architecture/) | 中英双语交互式 HTML 与 SVG 系统总览、预览、抓拍及处理流程架构图。 |
+| [`tests/`](tests/) | C++/Python 跨语言固件与服务端元数据契约测试（`test_firmware_contract.py`）。 |
+| [`Sentinel-Monitor-1.6.3.apk`](Sentinel-Monitor-1.6.3.apk) | Android 手机端配套应用（集成共享看板、远程消警、双向对讲与 Firebase 通知）。 |
+| [`Sentinel_Final_Presentation_L01_GP3.pptx`](Sentinel_Final_Presentation_L01_GP3.pptx) | EE3070 期末答辩演示文稿（Lab L01, Group GP3）。 |
 
 ## 主要功能
 
-- **运动触发采集：** PIR 触发后采集最多 5 张 1920 × 1080 JPEG，以及约 4 秒的 16 kHz 单声道音频。通过光线传感器判断补光需求，上传时保留事件编号和照片顺序。
-- **局域网实时预览：** LCD 直接接收摄像头的 320 × 240 MJPEG 视频。预览需要配对凭据和可续期会话；事件采集优先，会临时暂停预览。
+- **运动触发采集：** PIR 唤醒深度睡眠中的 ESP32-S3，采集 5 张连拍照片（[`CameraWebServer_Samplecode/`](CameraWebServer_Samplecode/) 下为 `OV3660` 640 × 480 原始帧转 JPEG，[`firmware/camera/`](firmware/camera/) 下最高 1920 × 1080）及约 4–5 秒 16 kHz 单声道 `INMP441` 音频。通过光线传感器自动开启白光 LED 补光，并通过 HTTPS 按事件编号上传。
+- **局域网实时预览（可选 LCD 固件）：** LCD 直接接收摄像头的 320 × 240 MJPEG 视频。预览需要配对凭据和可续期会话；事件采集优先，会临时暂停预览。
 - **触屏配置与时钟：** Wi-Fi 和摄像头设置可以独立保存到 NVS，支持连接状态查看、UTC+8 网络校时，以及 USB 串口配置。
-- **网页监控后台：** 提供管理员与普通用户账户、设备归属管理、事件历史、图片、录音和人工复核。浏览器麦克风可向摄像头扬声器发送对讲音频；事件录音提供独立的收听功能。
-- **两种事件处理模式：** CPU worker 将证据交给人工复核；可选 GPU worker 使用 YOLO 人体检测、Qwen2.5-VL-7B 与 LoRA 进行事件分析。摄像头轮询结果，仅在 `suspicious` 时启动声光报警。
-- **可选家人身份功能：** 身份固件支持摄像头端人脸登记、模板持久化、撤销和 V2 元数据上传，网页端提供成员管理。默认关闭家人自动豁免。
+- **共享与多账户网页监控后台 + Android 应用：** 默认启用免登录**共享看板模式**（`SHARED_DASHBOARD=1`），便于家庭成员直接查看门前动态、远程关闭警报与双向语音对讲；同时保留完整管理员/普通用户多账户隔离模式（`SHARED_DASHBOARD=0`）。
+- **带自洽性校验的双模式 AI 分析：** CPU worker 将证据交给人工复核；GPU worker 使用 `YOLOv8n` 人体检测与 LoRA 微调 `Qwen2.5-VL-7B` 进行多帧时序判断。[`behavior_safety.py`](server/behavior_safety.py) 自动校验模型引用的帧号与文本结论是否自相矛盾，冲突时回退原图重试一次，仍不确定则转入人工复核。摄像头仅在 `suspicious` 时触发最长 30 秒脉冲声光报警。
+- **熟人识别与危险优先策略：** 支持服务端 `YuNet` + `SFace` 家人人脸匹配（[`server_faces.py`](server/server_faces.py)）以及可选板端身份协议。匹配到家人时保持静音并在后台展示到访记录，但一旦检测到明确危险（`violence` 或 `knife_held`），危险报警始终优先于熟人豁免。
 
 ## 硬件参数与环境需求
 
@@ -77,13 +90,15 @@ PIR 触发采集时，[摄像头固件](firmware/camera/README.md)优先处理�
 ### 1. 获取项目
 
 ```bash
-git clone --branch server https://github.com/shell-bit/3070_ESP32_camera.git
+git clone https://github.com/benchan1228/3070_ESP32_camera.git
 cd 3070_ESP32_camera
 ```
 
-如果已经有本地仓库，使用其 `server` 分支即可。除特别说明外，以下命令均从仓库根目录执行。仓库不包含本地凭据、媒体/数据库、SDK、模型权重或生成的固件。
+除特别说明外，以下命令均从仓库根目录执行。仓库不包含本地凭据、媒体/数据库、SDK、模型权重或生成的固件。如需在 AutoDL GPU 实例上启动与 [`CameraWebServer_Samplecode/`](CameraWebServer_Samplecode/SHARED-DASHBOARD.md) 配套的共享看板与 Cloudflare 隧道，请直接参考 [`server/AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md)。
 
 ### 2. 启动网页与 CPU 人工复核 worker
+
+默认情况下，[`server/main.py`](server/main.py) 以**共享看板模式**（`SHARED_DASHBOARD=1`）启动，直接访问 `/` 即可使用而无需登录。如需启用多账户登录与设备归属隔离，请在运行 `bootstrap` 和 `uvicorn` 前设置 `SHARED_DASHBOARD=0`。
 
 要运行完整的本地流程，请把**网页与 worker 都放在 Linux 或 WSL 中**，使用同一份仓库、Python 环境和绝对路径 `CAMERA_DATA_DIR`。使用 WSL 时，建议将仓库和虚拟环境放在其 Linux 文件系统中。
 
@@ -95,6 +110,8 @@ python3 -m venv .venv
 export CAMERA_DATA_DIR="$PWD/server/ai-data"
 export AUTH_ALLOW_HTTP=1
 export AI_RUNTIME_MODE=cpu_review
+# 可选：设置 SHARED_DASHBOARD=0 启用多用户登录与 /admin 管理后台
+export SHARED_DASHBOARD=0
 .venv/bin/python server/manage_users.py bootstrap
 .venv/bin/python -m uvicorn main:app --app-dir server --host 127.0.0.1 --port 8000
 ```

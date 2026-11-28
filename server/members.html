@@ -1,44 +1,28 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>家庭成员 | Sentinel</title>
-  <link rel="stylesheet" href="/auth.css">
-  <script src="/auth.js" defer></script><script src="/members.js" defer></script>
-  <style>
-    .member-heading{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
-    .member-heading h2{margin:0}.member-state{border:1px solid #738091;border-radius:1rem;padding:.25rem .7rem;font-size:.85rem}
-    .member-active{color:#276b43;border-color:#43875d}.member-actions{margin-top:1rem}.member-card{margin-top:1rem}
-    .member-card form{display:flex;align-items:end;gap:.75rem;flex-wrap:wrap}.member-card label{flex:1;min-width:12rem}
-    .member-card form button{margin-bottom:0}.member-intro{line-height:1.7}.mode-note{border-left:3px solid #68829e;padding-left:1rem}
-    #member-device{width:100%;padding:.65rem;border-radius:.5rem}#members-message{min-height:1.5rem}
-  </style>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Family members | Sentinel</title>
+<script src="/auth.js" defer></script><script src="/members.js?v=family-no-alarm-1" defer></script>
+<style>
+:root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;color:#222;background:#fff;font-synthesis:none;color-scheme:light}*{box-sizing:border-box}body{margin:0}button,input{font:inherit}button,a,input{touch-action:manipulation}button{cursor:pointer;min-height:44px;border:1px solid #ddd;border-radius:8px;padding:10px 17px;background:#fff;color:#222;font-size:14px;font-weight:500;transition:background .15s}button:hover{background:#f7f7f7;border-color:#aaa}button:disabled{opacity:.45;cursor:not-allowed}button.primary{background:#ff385c;border-color:#ff385c;color:#fff;font-weight:500}button.primary:hover{background:#e00b41;border-color:#e00b41}a{color:inherit;text-decoration:none}header{border-bottom:1px solid #ebebeb;background:#fff}header>div{max-width:1280px;margin:auto;min-height:88px;padding:20px 40px;display:flex;justify-content:space-between;align-items:center;gap:20px}.brand{display:inline-flex;gap:9px;align-items:center;font-size:25px;font-weight:650;letter-spacing:-1px;color:#ff385c}.brand svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.back-link{display:flex;gap:8px;align-items:center;font-size:14px;border:1px solid #ddd;border-radius:999px;min-height:44px;padding:10px 17px}.back-link:hover{background:#f7f7f7}main{max-width:1040px;margin:0 auto;padding:40px 40px 64px}h1{font-size:28px;font-weight:600;line-height:1.25;letter-spacing:-.7px;margin:0 0 12px}h2{font-size:20px;font-weight:600;letter-spacing:-.3px;margin:0}h3{font-size:17px;font-weight:600;margin:0 0 8px}p{line-height:1.6;margin:10px 0}.muted{color:#6a6a6a;font-size:14px}.intro{max-width:620px;margin-bottom:20px}.status-line{display:flex;align-items:center;gap:8px;font-size:12px;color:#6a6a6a;margin-bottom:32px}.dot{width:6px;height:6px;border-radius:50%;background:#58927c;flex-shrink:0}.card{background:#fff;border:1px solid #ddd;border-radius:16px;padding:24px;margin-bottom:0}.add-form{display:flex;gap:12px;margin-top:18px;align-items:end}.add-form label{flex:1;font-size:12px;color:#6a6a6a}input[type=text]{display:block;width:100%;min-width:0;margin-top:7px;padding:14px 12px;border:1px solid #b0b0b0;border-radius:8px;color:#222;background:#fff;font-size:16px;min-height:50px}.add-form>button{min-height:50px;padding:12px 24px}.section-head{display:flex;justify-content:space-between;align-items:center;margin:40px 0 20px}.section-head h2{font-size:21px;font-weight:600;letter-spacing:-.3px;text-transform:none;color:#222}#member-count{font-size:16px;color:#6a6a6a;font-weight:400;margin-left:5px}#member-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.member-top{display:flex;gap:16px;align-items:center}.avatar{width:56px;height:56px;display:grid;place-items:center;border-radius:50%;background:#f2f2f2;color:#6a6a6a;font-size:23px;font-weight:500}.member-title{flex:1;min-width:0}.member-title h3{overflow-wrap:anywhere;margin-bottom:6px}.badge{font-size:11px;display:inline-block;color:#6a6a6a;background:#f7f7f7;border-radius:999px;padding:5px 10px;font-weight:500}.badge.active{color:#285b48;background:#edf6f1}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:22px}.actions button{font-size:12px;padding:9px 12px}.actions .danger{border:0;color:#6a6a6a;text-decoration:underline;text-underline-offset:3px}.danger:hover{color:#c13515}.enroll-panel{border-top:1px solid #ebebeb;margin-top:24px;padding-top:22px}.photo-actions{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0}.previews{display:flex;gap:10px;overflow-x:auto;margin-bottom:16px}.previews img{width:78px;height:94px;border-radius:12px;object-fit:cover;background:#f7f7f7}.panel-status{font-size:13px;color:#6a6a6a;min-height:20px}.message{min-height:0;font-size:14px;color:#285b48;overflow-wrap:anywhere;margin:16px 0}.message:empty{display:none}.error{color:#c13515}.empty{grid-column:1/-1;padding:40px 24px;background:#fafafa;border:1px solid #ebebeb;border-radius:16px;text-align:center;color:#6a6a6a;font-size:14px}.rename{margin-top:20px}.rename input{flex:1}.history-list{display:grid;gap:16px}.history-list a{font-size:13px;text-decoration:underline;text-underline-offset:3px;margin-right:14px;display:inline-flex;align-items:center;min-height:44px}.note{font-size:12px;color:#6a6a6a;line-height:1.7;margin-top:24px}.text-button{border:0;background:transparent;color:#222;padding:7px 3px;min-height:40px;font-size:13px;text-decoration:underline;text-underline-offset:3px}.busy{pointer-events:none;opacity:.6}[hidden]{display:none!important}:focus-visible{outline:2px solid #222;outline-offset:3px}input:focus{outline:2px solid #222;outline-offset:-2px}#family-events-section{border-top:1px solid #ebebeb;margin-top:40px;padding-top:0}#family-events-section>.muted{margin-bottom:20px}@media(max-width:760px){header>div{min-height:72px;padding:16px 20px}.brand{font-size:22px;letter-spacing:-.7px}.brand svg{width:26px;height:26px}.back-link{min-height:40px;font-size:12px;padding:8px 12px}main{padding:28px 20px 40px}h1{font-size:25px}.intro{font-size:14px}.status-line{font-size:11px;margin-bottom:26px}.card{padding:22px}#member-list{grid-template-columns:1fr;gap:16px}.add-form{gap:10px}.add-form>button{padding:12px 15px;font-size:13px}.section-head{margin:32px 0 20px}.section-head h2{font-size:20px}.actions{gap:8px}.actions button{padding:9px 12px}.photo-actions button{min-height:48px}.enroll-panel>.primary{width:100%;min-height:48px}.avatar{width:50px;height:50px;font-size:21px}#family-events-section{margin-top:32px}}@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.photo-actions input[type=file]{display:block;width:100%;max-width:100%;min-width:0;min-height:48px;font:inherit;font-size:14px;color:#444;cursor:pointer}
+.photo-actions input[type=file]::file-selector-button{font:inherit;font-weight:500;min-height:48px;padding:10px 16px;margin-right:10px;color:#222;background:white;border:1px solid #aaa;border-radius:8px;cursor:pointer}
+.photo-actions input[type=file]:focus-visible{outline:2px solid #9f1637;outline-offset:3px}
+</style>
 </head>
-<body class="auth-page">
-  <header class="account-header"><a href="/">← 我的看板</a><nav class="auth-nav"><span id="auth-user"></span><a href="/account">账户</a><button type="button" id="logout">退出登录</button></nav></header>
-  <main class="account-shell">
-    <h1>家庭成员</h1>
-    <p class="auth-muted member-intro">为自己的相机登记家庭成员。每台相机需要单独采样；相机确认保存后，登记才会生效。</p>
-    <p id="identity-mode" class="mode-note">正在读取身份模式；登记完成不代表已开启报警豁免。</p>
-    <section class="auth-card">
-      <h2>选择相机</h2>
-      <label for="member-device">当前相机</label><select id="member-device" disabled></select>
-      <p id="device-help" class="auth-muted">正在读取已分配的相机…</p>
-      <p class="auth-muted auth-small">登记任务有效期为 120 秒。离线相机不会立即开始；正在采样时请仅让一人面对镜头，按相机提示变化角度。PIR 事件可能中断采样。</p>
-    </section>
-    <section class="auth-card">
-      <h2>添加成员</h2>
-      <form id="member-create"><label>显示名称<input name="display_name" maxlength="80" required autocomplete="off"></label><button class="auth-primary" type="submit">添加成员</button></form>
-      <p class="auth-muted auth-small">登记原始图像不长期保存在云端。停用或删除会立即撤销云端授权，相机特征将在联网处理清理命令后移除。</p>
-    </section>
-    <p id="members-message" class="auth-message" role="status" aria-live="polite"></p>
-    <section id="member-list" aria-label="当前相机的成员登记状态"></section>
-    <section aria-labelledby="family-events-heading">
-      <h2 id="family-events-heading">家庭成员豁免记录</h2>
-      <p class="auth-muted">这些决定标为 exempted，保留原始行为结论。照片仅在点击链接后打开；删除私有照片不会把事件改为正常，现有事件音频会保留。</p>
-      <p id="family-events-message" class="auth-message" role="status"></p>
-      <div id="family-events"></div>
-    </section>
-  </main>
+<body>
+<header><div><a class="brand" href="/" aria-label="Sentinel home"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="m5 14 11-9 11 9v13H5z"/><path d="M12 27v-9h8v9"/></svg>sentinel</a><a class="back-link" href="/">← Dashboard</a></div></header>
+<main>
+<h1>Family members</h1>
+<p class="muted intro">Add a name and reference photos to recognise family in future camera bursts.</p>
+<div class="status-line" role="status"><span id="recognition-status">Checking face recognition…</span></div>
+<section class="card"><h2>Add someone</h2><form id="member-create" class="add-form"><label>Name<input name="display_name" type="text" maxlength="80" placeholder="e.g. Mum" autocomplete="off" required></label><button class="primary" type="submit">Add member</button></form></section>
+<p id="members-message" class="message" role="status" aria-live="polite"></p>
+<div class="section-head"><h2>People at home <span id="member-count"></span></h2><button id="refresh" class="text-button" type="button">Refresh</button></div>
+<section id="member-list" aria-label="Family members"></section>
+<p class="note">Use 1–5 clear photos of the same person. Try a front view and slightly different angles under the lighting your camera usually sees. Your server stores a face template from each accepted photo.</p>
+<section id="family-events-section"><div class="section-head"><h2>Recognised visits</h2><button id="refresh-visits" class="text-button" type="button">Refresh visits</button></div><div id="latest-face-check" class="card" aria-live="polite"></div><p class="muted">A visit appears when an enrolled face is confirmed across camera photos. Each visit shows what happened with the alarm.</p><div id="family-events" class="history-list"></div></section>
+</main>
 </body>
 </html>

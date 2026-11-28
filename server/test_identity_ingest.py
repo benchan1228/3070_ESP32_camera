@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 temporary = tempfile.TemporaryDirectory(prefix='identity-ingest-')
 os.environ['CAMERA_DATA_DIR'] = temporary.name
+os.environ.setdefault('SHARED_DASHBOARD', '0')
 os.environ.pop('GOOGLE_APPLICATION_CREDENTIALS', None)
 import main
 import store

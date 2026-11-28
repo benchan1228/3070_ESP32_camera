@@ -9,10 +9,11 @@ import worker
 
 
 class ActorModels:
-    def __init__(self,actor='p1',broken=False):self.actor,self.broken=actor,broken
+    def __init__(self,actor='p1',broken=False,activity_type='forced_entry'):
+        self.actor,self.broken,self.activity_type=actor,broken,activity_type
     def has_person(self,path):return True
     def detect_people(self,path):return [[0,0,16,24],[17,0,32,24]]
-    def assess_event(self,paths,frames):return 'suspicious','Synthetic visible action','violence',[1]
+    def assess_event(self,paths,frames):return 'suspicious','Synthetic visible action',self.activity_type,[1]
     def assess_actors(self,paths,frames,tracks):
         if self.broken:raise ValueError('Simulated malformed actor output')
         return {'coverage':'complete','actions':[{'verdict':'suspicious','actor_track_id':self.actor,
@@ -73,6 +74,14 @@ class FamilyPipelineTests(Fixtures):
     def test_family_target_does_not_exempt_unknown_actor(self):
         key=self.full_family();worker.process_one(ActorModels(actor='p2'))
         self.assertEqual(self.state(key)['state'],'suspicious')
+        with store.db() as c:self.assertEqual(c.execute('SELECT count(*) FROM push_events').fetchone()[0],1)
+
+    def test_violence_alert_survives_recognised_legacy_actor(self):
+        key=self.full_family();worker.process_one(ActorModels(activity_type='violence'))
+        result=self.state(key)
+        self.assertEqual(result['state'],'suspicious')
+        report=json.loads(result['report'])
+        self.assertEqual(report['alarm_decision']['family_exemption_blocked'],'violence')
         with store.db() as c:self.assertEqual(c.execute('SELECT count(*) FROM push_events').fetchone()[0],1)
 
     def test_revocation_between_upload_and_decision_prevents_exemption(self):

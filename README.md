@@ -1,19 +1,32 @@
-# ESP32 Camera, LCD Viewer & Monitoring Server
+# Sentinel — ESP32-S3 Smart Doorway Camera, AI Server & Shared Dashboard
 
 **English** | [简体中文](README.zh-CN.md)
 
-A monitoring system built around two ESP32 boards and a Python server: a camera captures motion-triggered evidence, a touchscreen provides live viewing over the local network, and a web application manages devices, events, review and optional AI assessment.
+Sentinel is a wireless, motion-triggered home surveillance system combining an ESP32-S3 doorway camera, a FastAPI + YOLOv8n + Qwen2.5-VL backend (with Cloudflare HTTPS ingress), a shared browser/Android dashboard, and an optional 2.8-inch local touchscreen viewer.
 
-[Features](#features) · [Hardware](#hardware-and-requirements) · [Architecture](#architecture) · [Startup](#startup) · [Daily use](#daily-use)
+[Repository layout](#repository-layout) · [Features](#features) · [Hardware](#hardware-and-requirements) · [Architecture](#architecture) · [Startup](#startup) · [Daily use](#daily-use)
+
+## Repository layout
+
+| Path | Description |
+| --- | --- |
+| [`CameraWebServer_Samplecode/`](CameraWebServer_Samplecode/) | **Primary wireless doorway firmware** (Arduino-ESP32): PIR deep sleep, `OV3660` 640 × 480 raw-to-JPEG burst (5 photos) + 5 s `INMP441` audio, HTTPS upload via Cloudflare, 30 s pulsing alarm, and two-way `I2S` intercom (`90 s` idle keep-awake). See [`SHARED-DASHBOARD.md`](CameraWebServer_Samplecode/SHARED-DASHBOARD.md) and [`AUDIO-SETUP.md`](CameraWebServer_Samplecode/AUDIO-SETUP.md). |
+| [`firmware/camera/`](firmware/camera/) | Alternative modular camera firmware profile supporting 1920 × 1080 capture, LAN MJPEG preview for the LCD viewer, and optional on-device face identity (`V2` upload protocol). |
+| [`firmware/lcd_viewer/`](firmware/lcd_viewer/) | Optional **Waveshare ESP32-S3-Touch-LCD-2.8 V2** local LAN MJPEG touchscreen viewer (`LVGL 8.3.10`). |
+| [`server/`](server/) | FastAPI ingestion & dashboard (`main.py`), `YOLOv8n` + `Qwen2.5-VL-7B` + LoRA worker (`worker.py`), `behavior_safety.py` self-consistency verifier, `YuNet` + `SFace` family recognition (`server_faces.py`), two-way intercom (`intercom_api.py`), Firebase push, and 35 automated test suites (`run_tests.py`). See [`AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md). |
+| [`docs/architecture/`](docs/architecture/) | Interactive bilingual HTML & SVG system, preview, capture, and processing architecture diagrams. |
+| [`tests/`](tests/) | Cross-language C++/Python firmware-to-server metadata contract tests (`test_firmware_contract.py`). |
+| [`Sentinel-Monitor-1.6.3.apk`](Sentinel-Monitor-1.6.3.apk) | Android companion app wrapping the shared dashboard, remote alarm silence, intercom, and Firebase notification hooks. |
+| [`Sentinel_Final_Presentation_L01_GP3.pptx`](Sentinel_Final_Presentation_L01_GP3.pptx) | Final EE3070 presentation slide deck (Lab L01, Group GP3). |
 
 ## Features
 
-- **Motion-triggered evidence:** PIR events capture up to five 1920 × 1080 JPEGs and approximately four seconds of 16 kHz mono audio. A light sensor controls dark-scene illumination; uploads retain event and frame identifiers.
-- **Local live view:** the LCD receives 320 × 240 MJPEG directly from the camera. Viewing uses an authenticated, renewable session. Event capture has priority and temporarily pauses preview.
+- **Motion-triggered evidence:** PIR wake from deep sleep captures a five-photo burst (`640 × 480` raw-to-JPEG on `OV3660` in [`CameraWebServer_Samplecode/`](CameraWebServer_Samplecode/), or up to `1920 × 1080` in [`firmware/camera/`](firmware/camera/)) alongside ~4–5 seconds of 16 kHz mono `INMP441` audio. A light sensor controls white LED dark-scene illumination; uploads retain event and frame identifiers over HTTPS.
+- **Local live view (optional LCD profile):** the LCD receives 320 × 240 MJPEG directly from the camera (`firmware/camera/`). Viewing uses an authenticated, renewable session. Event capture has priority and temporarily pauses preview.
 - **Touchscreen setup:** independently configure Wi-Fi and camera pairing, save settings in NVS, view connection status and show a UTC+8 network-synchronized clock. USB serial provisioning is also available.
-- **Web dashboard:** administrator and viewer accounts, device ownership, event history, images, recordings and manual review. Browser-to-camera talkback uses the camera speaker; event recordings provide the separate listening path.
-- **Two assessment modes:** a CPU worker queues evidence for human review; an optional GPU worker uses YOLO person detection and Qwen2.5-VL-7B with a LoRA adapter for event assessment. The camera polls results and activates its sound/light alarm for `suspicious` events.
-- **Optional family identity:** the identity firmware profile supports camera-side face enrollment, local template storage, revocation and V2 metadata uploads. Member management is available in the dashboard. Automatic family exemption is disabled by default.
+- **Shared & multi-user web dashboard + Android app:** defaults to passwordless **Shared Dashboard mode** (`SHARED_DASHBOARD=1`) for household doorway monitoring, while preserving full administrator/viewer multi-user authentication (`SHARED_DASHBOARD=0`), device ownership, event history, burst recordings, remote alarm silence, and full two-way intercom.
+- **Two assessment modes with VLM safety verification:** a CPU worker queues evidence for human review; the GPU worker uses `YOLOv8n` person gating and `Qwen2.5-VL-7B` (LoRA-adapted) for multi-frame event assessment. [`behavior_safety.py`](server/behavior_safety.py) verifies cited frame indices and narrative consistency, retrying once on original uncropped frames before escalating unresolved conflicts to manual review. The camera activates its 30-second pulsing sound/light alarm only on `suspicious` events.
+- **Family recognition with danger override:** supports server-side `YuNet` + `SFace` familiar-face matching ([`server_faces.py`](server/server_faces.py)) as well as optional camera-side identity (`V2` uploads). Recognised family visits suppress nuisance alarms while remaining visible in history, whereas confirmed danger (`violence` or `knife_held`) always overrides family exemption.
 
 ## Hardware and requirements
 
@@ -77,13 +90,15 @@ Start the components in this order: **server and accounts → worker → camera 
 ### 1. Get the project
 
 ```bash
-git clone --branch server https://github.com/shell-bit/3070_ESP32_camera.git
+git clone https://github.com/benchan1228/3070_ESP32_camera.git
 cd 3070_ESP32_camera
 ```
 
-If this checkout already exists, use its `server` branch. Commands below run from the repository root unless stated otherwise. Local credentials, media/databases, SDKs, model weights and generated firmware are not included in the repository.
+Commands below run from the repository root unless stated otherwise. Local credentials, media/databases, SDKs, model weights and generated firmware are not included in the repository. For the AutoDL GPU + Cloudflare Quick Tunnel production deployment used with [`CameraWebServer_Samplecode/`](CameraWebServer_Samplecode/SHARED-DASHBOARD.md), see [`server/AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md).
 
 ### 2. Start the web application and CPU review worker
+
+By default, [`server/main.py`](server/main.py) starts in **Shared Dashboard mode** (`SHARED_DASHBOARD=1`), serving `/` directly without login. To use multi-account login and per-user device ownership instead, export `SHARED_DASHBOARD=0` before running `bootstrap` and `uvicorn`.
 
 For a complete local workflow, run **both processes in Linux or WSL** using the same checkout, Python environment and absolute `CAMERA_DATA_DIR`. With WSL, prefer a checkout and virtual environment inside its Linux filesystem.
 
@@ -95,6 +110,8 @@ python3 -m venv .venv
 export CAMERA_DATA_DIR="$PWD/server/ai-data"
 export AUTH_ALLOW_HTTP=1
 export AI_RUNTIME_MODE=cpu_review
+# Optional: set SHARED_DASHBOARD=0 to require multi-user login (/login, /admin)
+export SHARED_DASHBOARD=0
 .venv/bin/python server/manage_users.py bootstrap
 .venv/bin/python -m uvicorn main:app --app-dir server --host 127.0.0.1 --port 8000
 ```

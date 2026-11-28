@@ -59,8 +59,8 @@ class BehaviorLabelTests(unittest.TestCase):
         self.assertTrue((store.PHOTOS / (key + '.jpg')).is_file())
         self.assertFalse((store.INCOMING / (key + '.jpg')).exists())
         self.assertEqual(self.pushed(key), 1)
-    def test_worker_preserves_three_subtypes_and_alerts(self):
-        for label in ('forced_entry', 'suspected_theft', 'violence'):
+    def test_worker_preserves_specific_subtypes_and_alerts(self):
+        for label in ('forced_entry', 'suspected_theft', 'violence', 'knife_held'):
             with self.subTest(label=label):
                 key = self.seed()
                 worker.process_one(Models(('suspicious', 'Visible test action', label)))

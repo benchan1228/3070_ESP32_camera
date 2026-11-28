@@ -1,5 +1,6 @@
 fastapi
 uvicorn
+websockets>=14,<16
 opencv-python-headless
 numpy
 firebase-admin>=6.6,<8

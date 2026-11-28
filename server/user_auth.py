@@ -207,6 +207,9 @@ class PasswordChange(BaseModel):
 
 
 def install_user_auth(app, root, data):
+    if os.environ.get('SHARED_DASHBOARD', '1') == '1':
+        from shared_dashboard import install_shared_dashboard
+        return install_shared_dashboard(app, root, data)
     root = Path(root)
     accounts = Accounts(Path(data)/'auth')
     app.state.accounts = accounts

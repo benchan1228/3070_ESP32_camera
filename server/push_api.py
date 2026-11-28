@@ -5,7 +5,7 @@ import os
 import secrets
 import time
 from pathlib import Path
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Query
 from pydantic import BaseModel, Field
 from ownership import current_owner
 from store import db, report_for
@@ -52,7 +52,22 @@ def install_push_api(app):
         uid=current_owner(request)
         with app.state.accounts.db() as c:
             count=c.execute('SELECT count(*) FROM push_installations WHERE owner_id=? AND expires>?',(uid,time.time())).fetchone()[0]
-        return {'configured':app.state.push_sender.ready,'registered_phones':count}
+        result={'configured':app.state.push_sender.ready,'registered_phones':count,
+                'monitor_push_ready':bool(getattr(app.state.push_sender,'monitor_ready',False))}
+        if uid==getattr(app.state,'shared_owner_id',None):
+            from monitor_push import last_delivery
+            result['monitor_last_delivery']=last_delivery(uid)
+        return result
+
+    @app.get('/api/push/monitor-feed')
+    def monitor_feed(request:Request,after:int|None=Query(None,ge=0,le=9223372036854775807),
+                     since:float|None=Query(None,ge=0,le=253402300799)):
+        uid=current_owner(request)
+        if uid!=getattr(app.state,'shared_owner_id',None):raise HTTPException(404,'Feed unavailable')
+        from monitor_push import feed
+        from demo_alarm import latest
+        with db() as c:demo=latest(c,uid)
+        return {**feed(uid,after,since),'demo':demo}
 
     @app.post('/api/push/register')
     def register(body:Registration,request:Request):
@@ -126,5 +141,6 @@ def install_push_api(app):
                 row=c.execute('''SELECT e.* FROM events e JOIN jobs j ON j.event_key=e.id
                     WHERE j.id=? AND j.owner_id=? AND e.owner_id=? AND e.state='suspicious' ''',
                     (event_id,uid,uid)).fetchone()
-        if not row:raise HTTPException(404,'Report not found')
-        return report_for(row)
+            if not row:raise HTTPException(404,'Report not found')
+            from event_audio import attach
+            return attach(c,report_for(row),row)

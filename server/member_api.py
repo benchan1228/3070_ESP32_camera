@@ -1,13 +1,18 @@
 """Account-private member management, using existing session and CSRF credentials."""
+import asyncio
+import base64
+import json
 import hmac
+import server_faces
 import os
 from contextlib import contextmanager
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from ownership import current_owner
-from store import ROOT, db
+from store import DATA, ROOT, db
 from user_auth import COOKIE
+from worker_status import worker_mode
 import face_registry as registry
 
 
@@ -85,7 +90,11 @@ def install_member_api(app):
         uid=current_owner(request)
         with registry_transaction() as c:
             devices=[row['device'] for row in c.execute('SELECT device FROM devices WHERE owner_id=? ORDER BY device',(uid,))]
-            return {'members':registry.list_members(c,uid),'devices':devices,**mode_for_devices(devices)}
+            return {'members':server_faces.summaries(c,uid,registry.list_members(c,uid)),
+                    'devices':devices,**mode_for_devices(devices),
+                    'server_recognition_ready':server_faces.available(),
+                    'worker_state':worker_mode(DATA),
+                    'recognition_method':'photo_upload'}
 
     @app.post('/api/family/members',status_code=201)
     def create(body:NewMember,request:Request):
@@ -104,6 +113,7 @@ def install_member_api(app):
         uid=mutation_owner(request)
         with registry_transaction() as c:
             registry.revoke_member(c,uid,member_id,delete=True)
+            c.execute('DELETE FROM server_face_samples WHERE owner_id=? AND member_id=?',(uid,member_id))
             return {'ok':True}
 
     @app.post('/api/family/members/{member_id}/enrollments',status_code=201)
@@ -112,3 +122,36 @@ def install_member_api(app):
         with registry_transaction() as c:
             command=registry.create_enrollment(c,uid,member_id,body.device_id,body.request_id)
             return {'command':public_command(command)}
+
+    @app.post('/api/family/members/{member_id}/faces')
+    async def upload_faces(member_id:str,request:Request):
+        uid=mutation_owner(request)
+        with registry_transaction() as c: registry._member(c,uid,member_id)
+        raw=bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw)>8*1024*1024:raise HTTPException(413,'Choose up to five smaller photos.')
+        try:
+            value=json.loads(raw)
+            photos=value['photos']
+            if not isinstance(value,dict) or set(value)!={'photos'} or not isinstance(photos,list) or not 1<=len(photos)<=5:
+                raise ValueError()
+            images=[base64.b64decode(photo,validate=True) for photo in photos]
+        except (ValueError,TypeError,KeyError):
+            raise HTTPException(422,'Choose between one and five JPEG, PNG or WebP photos.')
+        def prepare():
+            features=[]
+            for index,image in enumerate(images,1):
+                try:
+                    detection=server_faces.extract(server_faces.decode(image),enrollment=True)
+                except server_faces.FaceError as error:
+                    raise server_faces.FaceError(f'Photo {index} of {len(images)}. {error}') from error
+                features.append(detection[0]['feature'])
+            return features
+        try:
+            features=await asyncio.to_thread(prepare)
+            with registry_transaction() as c:
+                count=server_faces.enroll(c,uid,member_id,features)
+            return {'saved':True,'sample_count':count}
+        except server_faces.FaceError as error:
+            raise HTTPException(422,str(error)) from error

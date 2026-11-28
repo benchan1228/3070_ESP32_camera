@@ -47,7 +47,7 @@ def _finite(value):
 
 def jpeg_dimensions(data):
     # Inspect SOF before allocating decoded pixels, including malicious huge JPEGs.
-    if not data.startswith(b'\xff\xd8') or not data.endswith(b'\xff\xd9'):
+    if data[:2] != b'\xff\xd8' or data[-2:] != b'\xff\xd9':
         _bad('Incomplete JPEG')
     pos = 2
     while pos + 4 <= len(data):

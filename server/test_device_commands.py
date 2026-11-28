@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 _data=tempfile.TemporaryDirectory(prefix='family-api-test-')
 os.environ['CAMERA_DATA_DIR']=_data.name
 os.environ['UPLOAD_TOKEN']='legacy-test-token'
+os.environ.setdefault('SHARED_DASHBOARD','0')
 
 
 class MemberAPITests(unittest.TestCase):

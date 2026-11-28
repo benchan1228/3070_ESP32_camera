@@ -48,11 +48,20 @@ def db():
             identity_schema(connection)
             from face_registry import schema as family_schema
             family_schema(connection)
+            from server_faces import schema as server_face_schema
+            server_face_schema(connection)
             yield connection
     finally:
         connection.close()
 
-SUSPICIOUS_TYPES = frozenset(('forced_entry', 'suspected_theft', 'violence', 'suspicious'))
+SUSPICIOUS_TYPES = frozenset(('forced_entry', 'suspected_theft', 'violence', 'knife_held', 'suspicious'))
+
+# Automatic no-alert visits can have private family photos. A human dismissal
+# explicitly deletes media even when the same member was recognised.
+_VALID_REPORT = "CASE WHEN json_valid(report) THEN report END"
+FAMILY_NO_ALERT_SQL = f"""(state='discarded'
+    AND json_array_length({_VALID_REPORT}, '$.family_members') > 0
+    AND COALESCE(json_extract({_VALID_REPORT}, '$.review_source'), '') <> 'human')"""
 
 def normalize_activity_type(verdict, activity_type=None):
     if verdict not in ('suspicious', 'normal', 'uncertain'):
@@ -113,7 +122,11 @@ def recover():
         connection.execute("UPDATE jobs SET state='queued' WHERE state='processing' AND event_key IS NULL")
         from event_queue import recover_events
         recover_events(connection)
-        discarded = connection.execute("SELECT id FROM jobs WHERE state='discarded'").fetchall()
+        discarded = connection.execute(f"""
+            SELECT id FROM jobs WHERE state='discarded' AND NOT EXISTS (
+                SELECT 1 FROM events WHERE events.id=jobs.event_key AND {FAMILY_NO_ALERT_SQL}
+                  AND COALESCE(json_extract({_VALID_REPORT}, '$.media_deleted'), 0)=0
+            )""").fetchall()
     for row in discarded:
         (INCOMING / (row['id'] + '.jpg')).unlink(missing_ok=True)
         (PHOTOS / (row['id'] + '.jpg')).unlink(missing_ok=True)

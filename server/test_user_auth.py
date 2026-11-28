@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 temp=tempfile.TemporaryDirectory()
 os.environ['CAMERA_DATA_DIR']=temp.name
 os.environ['UPLOAD_TOKEN']='test-device-token'
+os.environ.setdefault('SHARED_DASHBOARD','0')
 import main
 from store import db, finish
 from user_auth import COOKIE

@@ -13,6 +13,9 @@ Return ONLY JSON: {"coverage":"complete"|"partial"|"unknown", "actions":[
 {"verdict":"normal"|"suspicious"|"uncertain", "actor_track_id":"p1",
 "target_track_ids":[], "evidence_frame_indices":[1], "description":"Visible action"}]}.
 The actor performs the action; a target is affected by it. A bystander is not the actor.
+Looking at the camera, posing, wearing glasses, or adjusting eyewear alone is ordinary.
+For a suspicious action, name the observable act and the frames showing it. A clearly
+visible knife in a person's hand is a safety alert; an unidentified object is ambiguous.
 Use complete only if ALL concerning actions have an identifiable actor and evidence.
 If a person is occluded, an actor cannot be assigned, IDs cross or an action is unclear,
 set coverage partial or unknown. Never invent a track or an unseen action.'''
@@ -37,4 +40,8 @@ def assess_actors(models,paths,frames,tracks):
                         {'type':'image','image':annotated.resolve().as_uri(),'min_pixels':256*28*28,'max_pixels':512*28*28}]
         answer=models._generate([{'role':'system','content':ACTOR_PROMPT},{'role':'user','content':content}],max_new_tokens=768)
         from worker import decode_answer
-        return validate_actor_assessment(decode_answer(answer),tracks,[f['photo_index'] for f in frames])
+        assessment=validate_actor_assessment(decode_answer(answer),tracks,[f['photo_index'] for f in frames])
+        for action in assessment['actions']:
+            if action['verdict']=='suspicious' and not (isinstance(action.get('description'),str) and action['description'].strip()):
+                raise ValueError('A suspicious actor assessment requires a description of an observed action.')
+        return assessment

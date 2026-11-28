@@ -1,10 +1,10 @@
 import os
+import tempfile
 import uuid
 import unittest
-from pathlib import Path
 
-TEST_DATA=Path(__file__).resolve().parent.parent/('manual-review-test-'+uuid.uuid4().hex)
-os.environ['CAMERA_DATA_DIR']=str(TEST_DATA)
+_TEMP_DATA=tempfile.TemporaryDirectory(prefix='manual-review-test-')
+os.environ['CAMERA_DATA_DIR']=_TEMP_DATA.name
 import store
 from manual_review import decide,ReviewConflict
 

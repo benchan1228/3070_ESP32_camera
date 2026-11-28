@@ -2,6 +2,7 @@ import hashlib
 import io
 import time
 import wave
+import zlib
 from fastapi.testclient import TestClient
 from test_user_auth import LoginTests, main
 from store import db, now
@@ -64,6 +65,20 @@ class AudioTests(LoginTests):
         self.login('viewer','Viewer-test-password!')
         self.assertEqual(self.client.get('/api/audio/recordings').json()['items'],[])
         self.assertFalse((AUDIO/(key+'.wav')).exists())
+
+    def test_lossless_recording_upload_and_uncompressed_retry(self):
+        headers={**self.dh,'X-Event-ID':'event-a','Content-Type':'audio/wav'}
+        raw=wav_bytes(5)
+        packed=zlib.compress(raw,1)
+        encoded={**headers,'Content-Encoding':'deflate'}
+        reply=self.device.post('/api/device/audio',content=packed,headers=encoded)
+        self.assertEqual(reply.status_code,201,reply.text)
+        self.assertEqual((AUDIO/(reply.json()['id']+'.wav')).read_bytes(),raw)
+        self.assertTrue(self.device.post('/api/device/audio',content=raw,headers=headers).json()['duplicate'])
+        for body,code in [(packed[:-2],422),(packed+b'x',422),(zlib.compress(wav_bytes(6)),413)]:
+            self.assertEqual(self.device.post('/api/device/audio',content=body,headers=encoded).status_code,code)
+        self.assertEqual(self.device.post('/api/device/audio',content=raw,
+            headers={**headers,'Content-Encoding':'unknown'}).status_code,415)
 
     def test_talk_delivery_ack_and_no_replay(self):
         sid=self.start();self.assertEqual(self.send(sid).status_code,200)

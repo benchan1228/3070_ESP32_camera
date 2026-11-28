@@ -5,25 +5,38 @@ import time
 import threading
 from datetime import timedelta
 from pathlib import Path
-from store import db
+from store import DATA, ROOT, db
 from push_events import schema
 
 class FirebaseSender:
-    def __init__(self):
+    def __init__(self,shared=False):
         self.ready=False
-        path=os.environ.get('GOOGLE_APPLICATION_CREDENTIALS','')
+        self.monitor_ready=False
+        path=os.environ.get('GOOGLE_APPLICATION_CREDENTIALS')
+        if path is None and shared and Path(DATA).resolve()==(ROOT/'ai-data').resolve():
+            path=Path.home()/'.config/ee3070-monitor/firebase-admin.json'
         if not path or not Path(path).is_file():return
         try:
             import firebase_admin
             from firebase_admin import credentials
-            self.app=firebase_admin.initialize_app(credentials.Certificate(path),name='sentinel-push')
+            self.app=firebase_admin.initialize_app(credentials.Certificate(str(path)),options={'httpTimeout':10},name='sentinel-push')
             self.ready=True
+            from monitor_push import PROJECT
+            self.monitor_ready=shared and self.app.project_id==PROJECT
         except Exception as error:logging.error('Firebase setup failed: %s',type(error).__name__)
 
     def send(self,token,event,installation,binding):
         from firebase_admin import messaging
         message=messaging.Message(token=token,data={'event_id':event,'installation_id':installation,'binding':binding},
             android=messaging.AndroidConfig(priority='high',ttl=timedelta(minutes=10)))
+        return messaging.send(message,app=self.app)
+
+    def send_monitor(self,event):
+        from firebase_admin import messaging
+        from monitor_push import TOPIC, TTL
+        message=messaging.Message(topic=TOPIC,data={'report_id':event,'title':'Camera alert',
+            'body':'Open Sentinel to review the flagged camera event.'},
+            android=messaging.AndroidConfig(priority='high',ttl=timedelta(seconds=TTL)))
         return messaging.send(message,app=self.app)
 
 def process_once(accounts,sender):
@@ -75,11 +88,18 @@ def process_once(accounts,sender):
     return sent
 
 def install_dispatcher(app):
-    app.state.push_sender=FirebaseSender()
+    import monitor_push
+    shared_owner=getattr(app.state,'shared_owner_id',None)
+    if shared_owner is not None:monitor_push.install(shared_owner)
+    app.state.push_sender=FirebaseSender(shared_owner is not None)
     stop=threading.Event()
     def run():
         while not stop.is_set():
-            try:process_once(app.state.accounts,app.state.push_sender)
+            try:
+                if shared_owner is None:
+                    process_once(app.state.accounts,app.state.push_sender)
+                elif app.state.push_sender.monitor_ready:
+                    monitor_push.process(shared_owner,app.state.push_sender)
             except Exception as error:logging.error('Push dispatcher error: %s',type(error).__name__)
             stop.wait(3)
     @app.on_event('startup')

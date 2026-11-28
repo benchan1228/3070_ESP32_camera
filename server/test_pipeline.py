@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 temporary = tempfile.TemporaryDirectory(prefix='ai-test-',dir=Path(__file__).resolve().parent)
 os.environ['CAMERA_DATA_DIR']=temporary.name
 os.environ['UPLOAD_TOKEN']=''
+os.environ.setdefault('SHARED_DASHBOARD','0')
 import store
 import main
 import worker
@@ -46,10 +47,10 @@ class PipelineTests(unittest.TestCase):
         r=self.client.post('/api/device/upload',headers={**self.headers,'X-Event-ID':'burst-'+index},content=self.data)
         self.assertEqual(r.status_code,201,r.text)
         return r.json()['job_id']
-    def test_no_person_retained_for_review_and_retry_deduplicated(self):
+    def test_no_person_discarded_and_retry_deduplicated(self):
         key=self.upload(); model=FakeModels(person=False)
         self.assertTrue(worker.process_one(model)); self.assertEqual(model.calls,0)
-        self.assertTrue((store.INCOMING/(key+'.jpg')).exists())
+        self.assertFalse((store.INCOMING/(key+'.jpg')).exists())
         self.assertEqual(self.upload(),key)
         self.assertFalse(worker.process_one(model))
         self.assertEqual(self.client.get('/api/photos').json(),[])
@@ -83,6 +84,22 @@ class PipelineTests(unittest.TestCase):
         second=self.client.get('/api/analysis/history?limit=1&before='+first['next_cursor']).json()
         self.assertEqual(len(second['items']),1)
         self.assertNotEqual(first['items'][0]['id'],second['items'][0]['id'])
+    def test_minimal_photo_receipt_on_first_upload_and_identical_retry(self):
+        headers = {**self.headers, 'Prefer': 'return=minimal'}
+        for _ in range(2):
+            result = self.client.post('/api/device/upload', headers=headers, content=self.data)
+            self.assertEqual(result.status_code, 204, result.text)
+            self.assertEqual(result.headers['Preference-Applied'], 'return=minimal')
+            self.assertEqual(result.content, b'')
+        with store.db() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM jobs').fetchone()[0], 1)
+        legacy = self.client.post('/api/device/upload', headers=self.headers, content=self.data)
+        self.assertEqual(legacy.status_code, 201)
+        self.assertTrue(legacy.json()['duplicate'])
+        changed = cv2.imencode('.jpg', np.full((24,32,3),255,dtype=np.uint8))[1].tobytes()
+        self.assertEqual(self.client.post('/api/device/upload', headers=headers, content=changed).status_code,409)
+        self.assertEqual(self.client.post('/api/device/upload', headers=headers, content=b'bad').status_code,422)
+
     def test_invalid_input_and_conflicting_retry(self):
         self.assertEqual(self.client.post('/api/device/upload',headers=self.headers,content=b'bad').status_code,422)
         self.upload()

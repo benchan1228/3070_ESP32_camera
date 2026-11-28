@@ -25,7 +25,7 @@
   const bulkStatus = document.createElement('p');
   bulkStatus.className = 'notice';
   bulkStatus.setAttribute('role', 'status');
-  bulkStatus.textContent = 'Select all applies to the events currently listed in Manual review. Each action includes every photo in the selected event.';
+  bulkStatus.textContent = 'Select all applies to the events currently listed in Manual review. Each action includes every photo and recording in the selected event.';
   toolbar.append(selectLabel, selectionCount, deleteSelected, bulkStatus);
   el('review-list').before(toolbar);
 
@@ -43,7 +43,7 @@
   function setCardLock(state) {
     const locked = state.busy || state.reserved;
     state.note.disabled = state.selected.disabled = locked;
-    for (const button of state.buttons) button.disabled = locked || (button.datasetAction === 'retry' && !state.inputComplete);
+    for (const button of state.buttons) button.disabled = locked || (button.datasetAction === 'retry' && !state.canRetry);
     updateSelection();
   }
 
@@ -60,7 +60,7 @@
     // Freeze the selection: events arriving later are never included implicitly.
     const targets = [...cards.values()].filter(state => state.selected.checked && !state.busy && !state.reserved);
     if (!targets.length || !confirm('Permanently delete ' + targets.length +
-      ' selected event(s) and all their photos from Manual review? This cannot be undone.')) return;
+      ' selected event(s) and all their photos and audio from Manual review? This cannot be undone.')) return;
     const run = { total: targets.length, completed: 0, deleted: 0, failed: 0, next: 0 };
     batch = run;
     invalidateList();
@@ -87,7 +87,7 @@
     try {
       // Bounded concurrency avoids flooding the server and the browser connection pool.
       await Promise.all([worker(), worker()]);
-      bulkStatus.textContent = 'Deleted ' + run.deleted + ' of ' + run.total + ' selected event(s) and their photos.' +
+      bulkStatus.textContent = 'Deleted ' + run.deleted + ' of ' + run.total + ' selected event(s) and their photos and audio.' +
         (run.failed ? ' ' + run.failed + ' could not be confirmed. Refresh to check their status before retrying.' : '');
     } finally {
       for (const state of targets) { state.reserved = false; setCardLock(state); }
@@ -135,6 +135,7 @@
   function removeCard(state) {
     for (const photo of state.photos.values()) removePhoto(photo);
     state.photos.clear();
+    setEventAudio(state.audio, null);
     state.card.remove();
     cards.delete(state.id);
   }
@@ -221,10 +222,10 @@
     }).sort((a, b) => a.photo_index - b.photo_index) : [{ photo_index: null, received_at: item.received_at }];
     const expected = Number.isInteger(item.expected_frames) && item.expected_frames >= 1 && item.expected_frames <= 5 ? item.expected_frames : frames.length;
     const missing = Array.isArray(item.missing_indices) ? item.missing_indices.filter(index => Number.isInteger(index) && index >= 1 && index <= expected) : [];
-    state.inputComplete = item.input_complete !== false && (!grouped || (!missing.length && frames.length === expected));
+    state.canRetry = frames.length > 0;
     state.grouped = grouped;
     state.summary.textContent = grouped ? frames.length + ' / ' + expected + ' photos' + (missing.length ? ' · Missing: ' + missing.join(', ') : '') +
-      '. Decisions apply to the entire event.' + (!state.inputComplete ? ' Retry AI requires all expected photos.' : '') : '';
+      '. Decisions apply to the entire event.' + (missing.length && state.canRetry ? ' Retry AI analyzes the available photos.' : '') : '';
     state.selectionText.textContent = grouped ? 'Select event' : 'Select photo';
     state.selected.setAttribute('aria-label', 'Select ' + (grouped ? 'event' : 'photo') + ' received ' + new Date(item.received_at).toLocaleString());
     const keys = new Set(frames.map(frame => frame.photo_index));
@@ -264,14 +265,14 @@
 
   async function act(state, action, fromBatch = false) {
     if (!current(state) || state.busy || (state.reserved && !fromBatch)) return false;
-    if (action === 'retry' && !state.inputComplete) return false;
+    if (action === 'retry' && !state.canRetry) return false;
     const description = state.note.value.trim();
     if (action === 'keep' && !description) {
       state.status.textContent = 'Please add a description first.';
       state.note.focus();
       return;
     }
-    if (action === 'dismiss' && !fromBatch && !confirm(state.grouped ? 'Dismiss this event and permanently delete all its retained photos?' : 'Dismiss this event and permanently delete its retained photo?')) return false;
+    if (action === 'dismiss' && !fromBatch && !confirm(state.grouped ? 'Dismiss this event and permanently delete all its retained photos and audio?' : 'Dismiss this event and permanently delete its retained photo and audio?')) return false;
 
     // Lock only this event; other cards and image loading remain independent.
     state.busy = true;
@@ -292,7 +293,7 @@
         ? 'Saved as a human-reviewed alert in gallery and history.'
         : action === 'retry'
           ? 'Queued for AI analysis. Keep the worker running.'
-          : state.grouped ? 'Event dismissed and all its photos deleted.' : 'Photo dismissed and deleted.';
+          : state.grouped ? 'Event dismissed and all its photos and audio deleted.' : 'Photo and event audio deleted when no retained frames remain.';
       // Update in the background, without waiting for photos or other sections.
       if (!batch) { void refresh(true); updateDashboard(); }
       return true;
@@ -325,6 +326,7 @@
     photoList.className = 'review-frames';
     const summary = document.createElement('p');
     summary.className = 'frame-summary';
+    const audio = document.createElement('div');audio.hidden = true;
     const date = document.createElement('p');
     const reason = document.createElement('p');
     reason.className = 'review-reason';
@@ -340,12 +342,12 @@
     const status = document.createElement('p');
     status.setAttribute('role', 'status');
     const state = {
-      id: String(item.id), session, card, photoList, summary, selectionText, date, reason, note,
-      status, selected, reserved: false, buttons: [], busy: false, photos: new Map(), inputComplete: true, grouped: false
+      id: String(item.id), session, card, photoList, audio, summary, selectionText, date, reason, note,
+      status, selected, reserved: false, buttons: [], busy: false, photos: new Map(), canRetry: false, grouped: false
     };
     for (const [action, text] of [
       ['keep', 'Keep as suspicious'],
-      ['dismiss', 'Dismiss & delete photo'],
+      ['dismiss', 'Dismiss & delete event'],
       ['retry', 'Retry AI']
     ]) {
       const button = document.createElement('button');
@@ -356,7 +358,7 @@
       state.buttons.push(button);
       actions.append(button);
     }
-    card.append(selection, summary, photoList, date, reason, label, actions, status);
+    card.append(selection, date, reason, summary, photoList, audio, label, actions, status);
     return state;
   }
 
@@ -389,9 +391,10 @@
           cards.set(id, state);
           el('review-list').append(state.card);
         }
-        state.date.textContent = 'Received: ' + new Date(item.received_at).toLocaleString();
+        state.date.textContent = 'Event · ' + new Date(item.received_at).toLocaleString('en-GB');
         state.reason.textContent = item.description || '';
         syncPhotos(state, item);
+        setEventAudio(state.audio, item.audio);
       }
       updateCount();
       if (el('review-message').textContent.startsWith('Manual review unavailable:')) {

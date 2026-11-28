@@ -1,167 +1,182 @@
-# Monitoring Server
+# Sentinel ESP32 camera service
 
-The server receives evidence from the [ESP32 camera](../firmware/camera/README.md),
-groups photos into events, runs analysis or manual review, and provides the web
-dashboard. The project's GPU deployment target is a Linux cloud server with an
-NVIDIA RTX 4090 running Qwen2.5-VL-7B and a LoRA adapter.
+The flat server deployment lives at `/root/autodl-tmp/dashboard`. FastAPI accepts JPEG uploads into a SQLite queue. New uploads form events of up to five ordered photos. The worker waits for a complete event, checks every frame with YOLOv8n, and, when at least one frame contains a detected person, sends **all frames in one Qwen2.5-VL-7B-Instruct multi-image request**. One event produces one decision, one report, and at most one push-outbox record. Historical single-frame jobs retain their existing behavior and identifiers.
 
-The [LCD viewer](../firmware/lcd_viewer/README.md) receives live video directly
-from the camera on the local network. Its video stream does not pass through
-this server. See the [project guide](../README.md) for the complete architecture
-and hardware setup.
+## Project layout
 
-## Functions in the System
-
-| Function | What the server does |
+| Path | Responsibility |
 | --- | --- |
-| Device and account management | Creates administrator/viewer accounts, assigns cameras to viewers, and issues device upload tokens. |
-| Evidence ingestion | Validates JPEG uploads and event WAV recordings and saves media with SQLite records. Registered cameras authenticate with per-device tokens; the legacy V1 path has a separate credential setting described below. V2 uploads also contain immutable identity metadata. |
-| Event aggregation | Groups images by device, event ID and frame index. Complete groups enter the worker queue; incomplete groups enter review after the collection deadline. |
-| GPU assessment | Runs YOLO on each frame. If a person is detected, Qwen with LoRA assesses the ordered image sequence; otherwise the event enters review. Identity events can also receive an assessment of which person performed each action. |
-| CPU review | Preserves evidence for a human decision without loading vision models. |
-| Dashboard and review | Shows suspicious-event history, images, recordings and pending reviews, restricted to the owning viewer. Keep confirms a suspicious event, Dismiss removes its retained review images, and Retry requeues an eligible complete event. |
-| Alarm feedback | Returns the event status when the camera polls. The camera controls its own buzzer and red light. |
-| Family members | Sends enrollment/revocation commands for cameras to poll and records confirmed device registrations. Face templates stay on each camera. Automatic family exemption is disabled by default. |
-| Audio and notifications | Provides event recording playback, browser-to-camera talkback, and optional Firebase push for registered clients. |
+| `main.py` | Upload, health, dashboard, photo, and review HTTP routes |
+| `worker.py` | Event inference and legacy single-frame inference |
+| `store.py`, `event_queue.py` | SQLite queues, deadlines, reports, and photo storage |
+| `manual_review.py`, `review.py` | Whole-event and legacy review actions |
+| `user_auth.py`, `ownership.py`, `manage_users.py` | Accounts and device ownership |
+| `device_alarm_api.py` | Device/event alarm status |
+| `push_api.py`, `push_events.py`, `push_dispatcher.py` | Mobile registration, push outbox, Firebase delivery |
+| `index.html`, `login.html`, `account.html`, `admin.html`, `*.js`, `auth.css` | Pages and static assets beside the web entry point |
+| `requirements-web.txt`, `requirements-worker.txt` | Web dependencies and additions to the existing Qwen environment |
+| `test_*.py`, `test/` | Regression tests and offline replay fixtures |
+| `run_tests.py`, `validate_event_processor.py` | Isolated CPU regression runner and real five-image preprocessing check |
+| `docs/` | [Login](docs/USER-LOGIN.md), [accounts and device ownership](docs/USER-SEPARATION.md) |
+| `ai-data/` | Runtime databases, `incoming/`, retained `photos/`, accounts, and worker lock |
+| `photos/`, `logs/` | Existing historical photos and operational logs |
 
-Audio recordings are evidence for playback; the current model worker analyzes
-images. Talkback sends browser microphone audio to the camera speaker.
+## Upload and collection
 
-## Cloud Deployment Layout
+`POST /api/device/upload` still accepts **one JPEG per request**, authenticated with the device's Bearer token. Grouping is a server change; it does not require a multi-image HTTP upload.
 
-Run the Web application (`main.py`) and one worker (`worker.py`) as separate
-processes on the cloud Linux server. Both must use the same actual
-`CAMERA_DATA_DIR`, including its database and media files. Separate containers
-must mount that same data directory; matching path strings on different hosts
-do not share data.
-
-The worker loads Qwen, LoRA and YOLO from local files in its own process. It does
-not call an existing Qwen HTTP API. If another inference service already runs
-on the GPU, this worker would load another copy of the model. Qwen uses BF16 on
-GPU 0; YOLO defaults to CPU. Measure available GPU memory and five-frame inference
-latency in the deployed environment.
-
-The Web service needs an HTTPS reverse proxy reachable by the camera and browser.
-The camera verifies the certificate using its built-in public CA bundle and needs
-valid network time. Preserve the external `Host`, forward
-`X-Forwarded-Proto: https`, and configure Uvicorn to trust forwarded headers only
-from the actual proxy. Keep `AUTH_ALLOW_HTTP` unset for this deployment.
-
-Set a private random `UPLOAD_TOKEN` in the Web process environment before exposing
-the service. It protects the legacy V1 upload path for unregistered device IDs;
-leaving it empty allows those uploads into unassigned storage. Registered cameras
-still use their individual device tokens. This server-side setting is separate
-from the camera/LCD pairing token.
-
-## Runtime Requirements
-
-- Python 3.12 is the reference environment. The worker uses Linux `fcntl` locking;
-  Windows can run the Web application, while a complete local workflow uses WSL
-  or Linux.
-- [requirements-web.txt](requirements-web.txt) contains the Web/CPU dependencies
-  also used by the GPU worker's storage and validation modules.
-- GPU mode requires a working CUDA/PyTorch, Transformers and `qwen-vl-utils`
-  environment. [requirements-worker.txt](requirements-worker.txt) supplements that
-  environment with YOLO and PEFT; it does not install the complete GPU stack.
-- Local Qwen2.5-VL-7B, YOLO and compatible LoRA weights are required. The LoRA
-  directory must contain `adapter_config.json` and `adapter_model.safetensors`.
-  Model loading does not download missing weights.
-- Use persistent storage for accounts, media and the queue, with backups that
-  preserve their relationship. These private files and model weights stay outside
-  Git.
-
-## Start the Services
-
-Run these commands from the repository root in the prepared server environment.
-The code already supplies these defaults, so no path exports are needed when
-they match the cloud server and both services use the default data directory.
-
-| Optional environment variable | Default when unset |
+| Header | Contract |
 | --- | --- |
-| `CAMERA_DATA_DIR` | `server/ai-data/` in this checkout, resolved from `store.py`. |
-| `QWEN_MODEL_PATH` | `/root/autodl-tmp/models/Qwen2.5-VL-7B-Instruct` |
-| `QWEN_LORA_PATH` | `/root/autodl-tmp/models/LoRA/inference` |
-| `YOLO_MODEL_PATH` | `/root/autodl-tmp/models/yolov8n.pt` |
+| `X-Device-ID` | Device identifier |
+| `X-Event-ID` | Device event identifier; reuse for every photo of the same event |
+| `X-Photo-Index` | Distinct integer from `1` through the event's expected photo count |
+| `X-Expected-Photos` | Optional integer `1..5`, default **5**. Explicitly configured legacy devices can use `1`. |
+| `X-Captured-At` | Optional ISO 8601 timestamp with a timezone, such as `2026-11-09T14:30:00+08:00` or `2026-11-09T06:30:00Z` |
 
-An environment variable already set in the shell or service configuration
-overrides its default. If Web uses a custom `CAMERA_DATA_DIR`, set that same
-directory for the worker before starting it. Export model-path variables only
-when the model files are in different locations; the defaults are local paths
-on the cloud server, not remote model URLs.
+The first accepted frame freezes the owner and expected count. Use the same expected count on every upload. The unique event identity is the device/event pair; a different owner must use a new device event identifier. Existing jobs without an event link are never regrouped.
 
-Web process, behind the HTTPS reverse proxy:
+`EVENT_WAIT_SECONDS` is a finite positive collection deadline measured from the **first accepted frame**. The default **30 seconds is provisional**, pending real firmware timing measurements. Duplicates do not extend it. Identical repeated uploads remain idempotent after closure. Changed content or conflicting metadata returns HTTP 409; a new frame after the deadline or collection closure also returns HTTP 409.
 
-```bash
-export AI_RUNTIME_MODE=gpu_required
-: "${UPLOAD_TOKEN:?Set a private random legacy-upload token in the environment first}"
-python server/manage_users.py bootstrap
-python -m uvicorn main:app --app-dir server --host 127.0.0.1 --port 8000
+Events progress through `collecting → queued → processing`, followed by:
+
+| Condition | Result |
+| --- | --- |
+| Missing indices at the deadline | `review`; keep received photos privately; no Qwen call or push |
+| Complete input, no YOLO person detection in any frame | Uncertain / `review`; keep all photos; no Qwen call |
+| Complete input, person detected in any frame | One Qwen request containing **all frames ordered by `photo_index`** |
+| Qwen says `normal` | `discarded`; delete all event photos after the database commit |
+| Qwen says `suspicious` | Retain all event photos; one event report and one push-outbox record |
+| Qwen says `uncertain`, output is contradictory/invalid, or inference fails | `review`; retain all event photos privately |
+
+No early normal/no-person filter deletes a frame before the event decision. Existing legacy single-frame processing stays compatible with old records.
+
+## English output and report contract
+
+The model returns JSON with `verdict` (`suspicious`, `normal`, or `uncertain`) and a grounded English `description`. Only suspicious results have an `activity_type`; it does not replace the verdict or change retention/push rules.
+
+| `activity_type` | Dashboard label | Meaning |
+| --- | --- | --- |
+| `forced_entry` | Forced Entry | Visible forced entry behavior |
+| `suspected_theft` | Suspected Theft | Visible possible theft; review context and permission |
+| `violence` | Violence | Visible violent behavior |
+| `suspicious` | Suspicious | Other suspicious behavior or unspecified subtype |
+
+Unknown/absent suspicious subtypes, historical records without a subtype, and manual keeps use **Suspicious**. Normal and uncertain results have no subtype. Descriptions preserve uncertainty and distinguish visible actions from inferred intent.
+
+`evidence_frame_indices` is an optional array of distinct available integer indices. Missing evidence defaults to `[]`; the server does not invent evidence selections. Booleans, duplicates, unavailable indices, and other invalid values are rejected. Example model output:
+
+```json
+{
+  "verdict": "suspicious",
+  "activity_type": "forced_entry",
+  "description": "In photos 2 and 3, a person visibly pries at the door frame. The images do not establish permission.",
+  "evidence_frame_indices": [2, 3]
+}
 ```
 
-GPU worker, in a second terminal using the same data directory:
+Reports retain `id`, `report_id`, `status`, `analysis_status`, `description`, `timestamp`, `detected_at`, `analyzed_at`, `device_id`, `photo_url`, and `photo_name`. Event fields are additive. This abbreviated report illustrates a device explicitly configured for three photos:
 
-```bash
-python server/worker.py
+```json
+{
+  "id": "<internal-event-id>",
+  "report_id": "<internal-event-id>",
+  "status": "suspicious",
+  "description": "In photos 2 and 3, a person visibly pries at the door frame.",
+  "activity_type": "forced_entry",
+  "event_id": "device-motion-42",
+  "expected_frames": 3,
+  "frame_count": 3,
+  "input_complete": true,
+  "missing_indices": [],
+  "evidence_frame_indices": [2, 3],
+  "photo_url": "/photos/<frame-2-id>.jpg",
+  "frames": [
+    {"id": "<frame-1-id>", "photo_index": 1, "captured_at": "2026-11-09T06:30:00Z", "received_at": "2026-11-09T06:30:01Z", "photo_url": "/photos/<frame-1-id>.jpg"},
+    {"id": "<frame-2-id>", "photo_index": 2, "captured_at": "2026-11-09T06:30:02Z", "received_at": "2026-11-09T06:30:03Z", "photo_url": "/photos/<frame-2-id>.jpg"},
+    {"id": "<frame-3-id>", "photo_index": 3, "captured_at": null, "received_at": "2026-11-09T06:30:05Z", "photo_url": "/photos/<frame-3-id>.jpg"}
+  ]
+}
 ```
 
-For manual review without model inference, run `python server/worker.py --cpu-review`
-instead of the GPU worker, with the same `CAMERA_DATA_DIR`. Only one
-worker may use a data directory at a time. `AI_RUNTIME_MODE` labels the Web health
-response; the worker command selects the actual mode. Starting Web alone does not
-analyze complete queued events. The root guide also covers a
-[local HTTP demonstration](../README.md#startup).
+`captured_at` is optional/null; `received_at` records server receipt. The representative `photo_url` points to the first evidence frame or the first frame when evidence is empty, preserving older clients. Latest and history expose the entire ordered group; old reports without `frames` fall back to one photo. The gallery lists individual retained photos. Public lists contain only suspicious reports the signed-in user may access.
 
-On an empty account database, `bootstrap` saves initial administrator credentials
-in `auth/initial-admin.txt` under the active data directory
-(`server/ai-data/auth/initial-admin.txt` by default). Read that file privately,
-sign in, change the password under **Account**, and remove the initial credential file.
-Running `bootstrap` again does not reset existing accounts.
+`/api/analysis/history` and `/api/analysis/latest` return one entry per event alongside legacy entries. The existing job-sequence cursor remains compatible; an event uses its first linked frame's sequence. `/api/analysis/report/{id}` and old report URLs continue to work. Devices still poll `/api/device/event-status`. Health retains `jobs` and adds `events` counts; the dashboard prefers `events`, without adding duplicated frame counts.
 
-In **Admin**, create a viewer, register the camera's exact device ID, and assign
-it to that viewer. Put the generated device token in the camera's local
-configuration and set its upload URL to
-`https://your-server.example/api/device/upload`, including for identity firmware.
-Reassignment changes the device token. The camera/LCD preview token is a separate
-credential and is not configured in the server.
+## Manual review
 
-## Daily Use and Current Limits
+Each event card shows all available photos, the received/expected count, and missing indices. Photos remain private at `/api/review/{internal-event-id}/photo?frame_index=N`; an omitted index returns the first available frame. The UI constructs authenticated private routes, never fetching arbitrary image URLs from response data. Legacy review endpoints remain supported.
 
-- Sign in as the assigned viewer to inspect events, recordings and reviews.
-  **Keep** requires a description. **Retry** requires a complete event with its
-  image files; in CPU mode, it returns to manual review.
-- Use `/members` with an assigned, online, identity-enabled camera for family
-  enrollment. Templates are stored on the device, not backed up by the server.
-- Browser talkback needs microphone permission, a secure browser context and a
-  camera reporting that it is ready. Firebase push additionally needs configured
-  credentials and a registered client.
-- The collection window defaults to 30 seconds from the first accepted frame
-  (`EVENT_WAIT_SECONDS`). Late new frames are rejected; camera retries use a
-  separate 60-second window. Missing frames require review.
-- The camera polls results for up to 60 seconds after its pending media clears.
-  It stops on `review`, so a later human Keep or a result after that wait does not
-  automatically produce a new device alarm.
-- `MAX_PENDING` defaults to 200 frame records across collecting, queued,
-  processing and review states, approximately 40 complete five-frame events.
-  The limit is shared across devices and users. Resolve reviews and monitor disk
-  usage and worker health to keep accepting evidence.
-- Event-analysis failures send the evidence to review. Optional actor-attribution
-  failures preserve the behavior verdict. Initialization failures stop the
-  worker, and inference has no independent execution timeout. Worker restart
-  requeues interrupted processing. A healthy Web response alone does not confirm
-  that inference is progressing.
+- **Keep as suspicious** requires a description and retains every photo as one human-reviewed alert with the generic **Suspicious** subtype.
+- **Dismiss & delete photo** applies to the whole event. Confirmation explicitly includes all retained event photos. Bulk selection also selects whole events.
+- **Retry AI** queues the whole event only if input is complete and its files exist. The UI disables retry for incomplete input and shows missing indices.
 
-## Source Map
+Polling preserves unsaved descriptions and selection. Review keys stay in memory/request headers, never in URLs or local storage. Ownership restrictions continue across reports, photos, review actions, and device routes.
 
-| Files | Responsibility |
-| --- | --- |
-| [main.py](main.py), [identity_ingest.py](identity_ingest.py), [store.py](store.py) | Web routes, V1/V2 image ingestion and persistence. |
-| [event_queue.py](event_queue.py), [worker.py](worker.py) | Event collection, processing, recovery and inference. |
-| [user_auth.py](user_auth.py), [ownership.py](ownership.py) | Accounts, sessions and device ownership. |
-| [alarm_policy.py](alarm_policy.py), [device_alarm_api.py](device_alarm_api.py) | Event decisions and device result queries. |
-| [member_api.py](member_api.py), [face_registry.py](face_registry.py), [device_commands.py](device_commands.py) | Family members, device registrations and commands. |
-| [audio_api.py](audio_api.py), [push_dispatcher.py](push_dispatcher.py) | Recordings, talkback and optional notifications. |
+Operators can list review work with `.web-venv/bin/python review.py`. After fixing inference failures, `review.py --retry` retries eligible complete events and legacy jobs; missing-input events cannot be retried as complete input.
 
-Existing regression checks are collected by [run_tests.py](run_tests.py), with
-test transport dependencies in [requirements-test.txt](requirements-test.txt).
-Synthetic tests do not establish real-model accuracy, cloud latency or physical
-camera alarm behavior.
+## Startup
+
+### Web
+
+Use the same absolute data directory for Web, account commands, and Worker:
+
+```bash
+cd /root/autodl-tmp/dashboard
+export CAMERA_DATA_DIR=/root/autodl-tmp/dashboard/ai-data
+export EVENT_WAIT_SECONDS=30
+.web-venv/bin/python main.py
+```
+
+Web listens on `0.0.0.0:8000`. Check reachability with `curl -fsS http://127.0.0.1:8000/api/health`; that check alone does not prove model readiness. Sign in at `/login`; administrators manage devices at `/admin`. In a fresh directory, `.web-venv/bin/python manage_users.py bootstrap` creates the first administrator and preserves credentials when accounts already exist.
+
+To rebuild Web, create `.web-venv` with Python 3.10 and install `requirements-web.txt`. Registered devices use their individual Bearer tokens. Set `UPLOAD_TOKEN` before startup only if older devices require compatibility. Use the existing HTTPS endpoint for remote access.
+
+### Worker after a GPU is available
+
+Web-only operation is possible without a GPU or ESP32. Start inference after checking CUDA:
+
+```bash
+cd /root/autodl-tmp/dashboard
+export CAMERA_DATA_DIR=/root/autodl-tmp/dashboard/ai-data
+export EVENT_WAIT_SECONDS=30
+export YOLO_MODEL_PATH=/root/autodl-tmp/models/yolov8n.pt
+export QWEN_MODEL_PATH=/root/autodl-tmp/models/Qwen2.5-VL-7B-Instruct
+export QWEN_LORA_PATH=/root/autodl-tmp/models/LoRA/inference
+/root/autodl-tmp/envs/qwen-vl/bin/python -c 'import torch; assert torch.cuda.is_available(), "CUDA unavailable"' &&
+  /root/autodl-tmp/envs/qwen-vl/bin/python worker.py
+```
+
+Worker loads the existing Qwen base on GPU, then attaches the deployed LoRA adapter. YOLO defaults to CPU at confidence `0.35`, configurable with `YOLO_DEVICE` and `YOLO_CONF`. `QWEN_MODEL_PATH` supplies the base model/processor and `QWEN_LORA_PATH` the adapter. Check for `Qwen LoRA adapter loaded from ...` and the model-ready message. If rebuilding, add `requirements-worker.txt` to the existing Qwen environment and preserve its Torch/CUDA versions.
+
+For event inference, `EVENT_MAX_PIXELS` caps each image before preprocessing; the default is `401408` (`512 * 28 * 28`). All five images remain in the request. This image budget requires GPU accuracy/memory/latency calibration; one multi-image call is not a promise of unchanged inference time.
+
+**Existing LoRA weights are unchanged.** This update does not retrain or replace the adapter or regroup historical data. Under `/root/autodl-tmp/models/LoRA/`:
+
+- `inference/LoRA_weight.safetensors` is the deployed weight from `checkpoint-68`.
+- `inference/adapter_config.json` belongs to the same checkpoint.
+- `inference/adapter_model.safetensors` is the PEFT relative symlink to `LoRA_weight.safetensors`.
+- `dataset/` preserves training-data scripts; training checkpoints and evaluation records remain under `qwen-vl-finetune/`.
+
+### Optional remote access and push
+
+Use the existing HTTPS tunnel configuration to forward to `http://127.0.0.1:8000`. For ngrok, set `DASHBOARD_PUBLIC_URL` to the configured hostname:
+
+```bash
+./ngrok http 8000 --url "${DASHBOARD_PUBLIC_URL:?set the configured HTTPS URL}"
+```
+
+Firebase delivery runs inside Web. Install `firebase-admin` and set `GOOGLE_APPLICATION_CREDENTIALS` to the absolute service-account JSON path before startup. Keep credentials outside the project. Existing archived environments and files remain in sibling `dashboard-archive-*` directories; `manifest.json` records original and archive paths.
+
+## Verification without hardware
+
+Run CPU regressions from isolated source copies with separate `CAMERA_DATA_DIR` directories. FastAPI `TestClient` tests require `httpx`. CPU model stubs cover the software paths for grouping, deadlines, idempotency, ordering, one multi-image call, parsing, group retention/deletion, ownership, push deduplication, and legacy compatibility. Browser-script semantic checks use mocked HTTP and a minimal DOM for frame ordering, safe routes, group actions, and old-record fallback.
+
+```bash
+cd /root/autodl-tmp/dashboard
+/root/autodl-tmp/envs/qwen-vl/bin/python run_tests.py --log-dir /tmp/sentinel-five-frame-tests
+/root/autodl-tmp/envs/qwen-vl/bin/python validate_event_processor.py
+```
+
+The runner executes each test module in its own subprocess with temporary data and external push credentials removed. The processor check creates five synthetic images in a temporary folder, uses the locally installed Qwen processor on CPU, and loads no Qwen or LoRA model weights. Do not run all test modules in one Python process, because their independent data-directory fixtures are initialized at import time.
+
+These checks validate the software contract, **not real recognition quality**. They do not execute Qwen/LoRA GPU inference or measure ESP32 timing. Multi-frame accuracy, false positives/negatives, GPU memory, latency, and the final collection deadline require separate validation after GPU and camera connection.

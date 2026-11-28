@@ -1,9 +1,11 @@
 """Transactional, whole-event queue layered over unchanged legacy frame jobs."""
 import hashlib
 import json
+import logging
 import math
 import os
 import time
+from datetime import datetime
 
 import store
 
@@ -27,6 +29,25 @@ def event_id(device, event):
     return hashlib.sha256(json.dumps(['event', device, event]).encode()).hexdigest()
 
 
+def _collection_timing():
+    # Allow the camera's bounded 60-second upload/retry cycle to make progress.
+    wait = float(os.environ.get('EVENT_WAIT_SECONDS', '75'))
+    if not math.isfinite(wait) or wait <= 0:
+        raise ValueError('EVENT_WAIT_SECONDS must be finite and positive.')
+    maximum = float(os.environ.get('EVENT_MAX_WAIT_SECONDS', str(max(300, wait))))
+    if not math.isfinite(maximum) or maximum < wait:
+        raise ValueError('EVENT_MAX_WAIT_SECONDS must be finite and at least EVENT_WAIT_SECONDS.')
+    return wait, maximum
+
+
+def _received_seconds(value):
+    # Both values come from server receipt time, never a device-supplied clock.
+    received = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if received.utcoffset() is None:
+        raise ValueError('Receipt time must include a timezone.')
+    return received.timestamp()
+
+
 def ensure_event(connection, device, event, owner_id, expected_frames=5):
     if type(expected_frames) is not int or not 1 <= expected_frames <= 5:
         raise EventConflict('Expected photos must be an integer from 1 to 5.')
@@ -42,9 +63,7 @@ def ensure_event(connection, device, event, owner_id, expected_frames=5):
         if time.time() >= row['deadline']:
             raise EventConflict('Event collection deadline has passed.')
         return dict(row)
-    wait = float(os.environ.get('EVENT_WAIT_SECONDS', '30'))
-    if not math.isfinite(wait) or wait <= 0:
-        raise ValueError('EVENT_WAIT_SECONDS must be finite and positive.')
+    wait, _ = _collection_timing()
     key = event_id(device, event)
     connection.execute('''INSERT INTO events
         (id,device,event,owner_id,expected_frames,received,deadline,state)
@@ -79,7 +98,20 @@ def register_frame(connection, event_key):
            frame['event'] != row['event'] for frame in frames):
         raise EventConflict('Frame metadata does not match the event.')
     state = 'queued' if not _missing(row, frames) else 'collecting'
-    connection.execute('UPDATE events SET state=? WHERE id=?', (state, event_key))
+    deadline = row['deadline']
+    if state == 'collecting' and frames:
+        wait, maximum = _collection_timing()
+        try:
+            started = _received_seconds(row['received'])
+            latest = max(_received_seconds(frame['received']) for frame in frames)
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            # Legacy malformed timestamps retain their existing deadline.
+            pass
+        else:
+            # Re-registering identical frames cannot extend their receipt time.
+            # Keep an absolute cap even while new unique frames keep arriving.
+            deadline = min(started + maximum, max(deadline, latest + wait))
+    connection.execute('UPDATE events SET state=?,deadline=? WHERE id=?', (state, deadline, event_key))
     connection.execute('UPDATE jobs SET state=? WHERE event_key=?', (state, event_key))
     return state
 
@@ -139,6 +171,16 @@ def _set_state(connection, key, state, report=None, error=None):
     connection.execute('UPDATE jobs SET state=?,report=NULL,error=? WHERE event_key=?', (state, error, key))
 
 
+def seal_event(connection, event_key, *, expired_at=None):
+    """Queue the available original indices once. Caller owns the transaction."""
+    changed = connection.execute(
+        """UPDATE events SET state='queued' WHERE id=? AND state='collecting'
+           AND (? IS NULL OR deadline<=?)""", (event_key, expired_at, expired_at)).rowcount
+    if changed:
+        connection.execute("UPDATE jobs SET state='queued' WHERE event_key=?", (event_key,))
+    return bool(changed)
+
+
 def expire_events(connection=None):
     if connection is None:
         with store.db() as own_connection:
@@ -147,23 +189,10 @@ def expire_events(connection=None):
     # Supplied connections are transaction-owned by callers, including legacy API DBs.
     if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone() is None:
         return 0
+    cutoff = time.time()
     expired = connection.execute("SELECT * FROM events WHERE state='collecting' AND deadline<=? ORDER BY seq",
-                                 (time.time(),)).fetchall()
-    count = 0
-    for row in expired:
-        event = dict(row)
-        frames = frames_for(connection, event['id'])
-        error = 'Event collection timed out; missing frame indices: ' + ', '.join(map(str, _missing(event, frames)))
-        report = build_report(event, frames, 'uncertain', error)
-        from alarm_policy import decide_in_transaction
-        report['model_verdict']='uncertain'
-        report['alarm_decision']=decide_in_transaction(connection,event,frames,'uncertain',[])
-        updated = connection.execute("UPDATE events SET state='review',report=?,error=? WHERE id=? AND state='collecting'",
-                                     (json.dumps(report), error, event['id'])).rowcount
-        if updated:
-            connection.execute("UPDATE jobs SET state='review',report=NULL,error=? WHERE event_key=?", (error, event['id']))
-            count += 1
-    return count
+                                 (cutoff,)).fetchall()
+    return sum(seal_event(connection, row['id'], expired_at=cutoff) for row in expired)
 
 
 def claim_event():
@@ -176,8 +205,8 @@ def claim_event():
         key = row['id']
         event = dict(row)
         frames = frames_for(connection, key)
-        if _missing(event, frames):
-            error = 'Queued event has incomplete input; manual review required.'
+        if not frames:
+            error = 'No frames were received for this event. Manual review required.'
             _set_state(connection, key, 'review', build_report(event, frames, 'uncertain', error), error)
             return None
         _set_state(connection, key, 'processing')
@@ -199,7 +228,7 @@ def _retain_frames(frames):
         if source.is_file():
             source.replace(target)
         if not target.is_file():
-            raise FileNotFoundError('Suspicious event photo is missing.')
+            raise FileNotFoundError('Retained event photo is missing.')
 
 
 def _delete_frames(frames):
@@ -209,8 +238,37 @@ def _delete_frames(frames):
             (folder / (frame['id'] + '.jpg')).unlink(missing_ok=True)
 
 
+def _record_sightings(connection,event,frames,report,sightings,face_check):
+    if face_check:
+        report['family_check']=dict(face_check)
+    if sightings:
+        from server_faces import verified_sightings
+        try:
+            members=verified_sightings(connection,event,frames,sightings)
+            if members:
+                report['family_members']=members
+        except Exception:
+            logging.exception('Could not verify face sightings; continuing with the original assessment')
+        if face_check and face_check.get('status')=='confirmed' and not report.get('family_members'):
+            report['family_check']['status']='no_match'
+
+
+def _family_photo_links(report, key):
+    for frame in report['frames']:
+        frame['photo_url']=f"/api/family/events/{key}/photo?frame_index={frame['photo_index']}"
+    report['photo_url']=next((frame['photo_url'] for frame in report['frames']
+                              if frame['id']+'.jpg'==report['photo_name']),None)
+
+
+def _resolved_family_description(report):
+    report['assessment_description']=report['description']
+    report.update(status='exempted',analysis_status='completed',
+                  description='Only enrolled family members were recognised in this visit. No alarm.')
+
+
 def finish_event(event, frames, verdict, description, activity_type=None, evidence_frame_indices=None,
-                 actor_assessment=None, tracks=None):
+                 actor_assessment=None, tracks=None, family_evidence=None, sightings=None, face_check=None,
+                 visual_review=False):
     key = event['id']
     with store.db() as connection:
         connection.execute('BEGIN IMMEDIATE')
@@ -218,13 +276,22 @@ def finish_event(event, frames, verdict, description, activity_type=None, eviden
         if row is None or row['state'] != 'processing':
             raise EventConflict('Event is no longer processing; refusing a stale result.')
         event, frames = dict(row), frames_for(connection, key)
-        if _missing(event, frames):
-            raise EventConflict('Incomplete input requires manual review.')
+        missing = _missing(event, frames)
+        if not frames:
+            raise EventConflict('No frames are available for assessment.')
+        if missing:
+            description = (f"Assessed {len(frames)} of {event['expected_frames']} photos. Missing frames "
+                           + ', '.join(map(str, missing)) + '. ' + description)
         report = build_report(event, frames, verdict, description, activity_type, evidence_frame_indices)
+        _record_sightings(connection,event,frames,report,sightings,face_check)
         from alarm_policy import decide_in_transaction
-        decision=decide_in_transaction(connection,event,frames,verdict,evidence_frame_indices,actor_assessment,tracks)
+        decision=decide_in_transaction(connection,event,frames,verdict,evidence_frame_indices,actor_assessment,tracks,
+                                       family_evidence=family_evidence, partial=bool(missing),
+                                       activity_type=report.get('activity_type'))
         report['model_verdict']=verdict
         report['alarm_decision']=decision
+        if visual_review and verdict=='uncertain':
+            report['review_reason']='inconclusive_visual'
         state = {'alert':'suspicious','no_alert':'discarded','review':'review','exempted':'exempted'}[decision['decision']]
         if state=='suspicious':
             report['status']='suspicious'
@@ -233,24 +300,73 @@ def finish_event(event, frames, verdict, description, activity_type=None, eviden
             report['photo_url']='/photos/'+report['photo_name'] if report['photo_name'] else None
         if state=='review':
             report['status']='uncertain'; report['analysis_status']='review'
+            if verdict=='suspicious':
+                # An incomplete alert without localized evidence remains private.
+                report.pop('activity_type',None)
+                for item in report['frames']:
+                    item['photo_url']=f"/api/review/{key}/photo?frame_index={item['photo_index']}"
+                representative=next((f for f in report['frames'] if f['id']+'.jpg'==report['photo_name']),None)
+                report['photo_url']=representative['photo_url'] if representative else None
         if state=='exempted':
             report['status']='exempted'
-            for item in report['frames']:
-                item['photo_url']='/api/family/events/'+key+'/photo?frame_index='+str(item['photo_index'])
-            representative=next((item for item in report['frames'] if item['id']+'.jpg'==report['photo_name']),None)
-            report['photo_url']=representative['photo_url'] if representative else None
-        if state in ('suspicious','exempted'):
+            if verdict=='uncertain':
+                _resolved_family_description(report)
+        family_photos = state == 'exempted' or (state == 'discarded' and bool(report.get('family_members')))
+        if family_photos:
+            _family_photo_links(report,key)
+        if state == 'suspicious' or family_photos:
             _retain_frames(frames)
         _set_state(connection, key, state, report, description[:4000] if state == 'review' else None)
         if state == 'suspicious':
             from push_events import enqueue_event
             enqueue_event(connection, key)
-    if state == 'discarded':
+    if state == 'discarded' and not family_photos:
         _delete_frames(frames)
     return report
 
 
-def fail_event(event_key, error):
+def resolve_verified_family_review(event_key, *, expected_report, family_evidence, verified_legacy_visual_check=False):
+    """Reconcile one still-pending visual review after a fresh whole-burst family inspection."""
+    from alarm_policy import decide_in_transaction
+    from behavior_safety import KNIFE_REVIEW_MESSAGE
+    with store.db() as connection:
+        connection.execute('BEGIN IMMEDIATE')
+        row=connection.execute('SELECT * FROM events WHERE id=?',(event_key,)).fetchone()
+        if row is None or row['state']!='review' or not expected_report or row['report']!=expected_report:
+            raise EventConflict('The event changed after inspection or is no longer awaiting review.')
+        report=json.loads(row['report'])
+        previous=report.get('alarm_decision') or {}
+        # Old reports do not distinguish invalid inference output from a completed but
+        # inconclusive inspection. The caller must corroborate the latter independently.
+        legacy=(verified_legacy_visual_check and report.get('review_reason') is None
+                and report.get('description')==row['error']==KNIFE_REVIEW_MESSAGE
+                and report.get('evidence_frame_indices')==[])
+        if (report.get('review_reason')!='inconclusive_visual' and not legacy
+                or report.get('model_verdict')!='uncertain' or previous.get('decision')!='review'
+                or previous.get('family_exemption_blocked') or report.get('review_source')=='human'
+                or report.get('activity_type') or report.get('media_deleted') or not report.get('input_complete')):
+            raise EventConflict('This event is not an eligible, complete AI visual review.')
+        event,frames=dict(row),frames_for(connection,event_key)
+        if _missing(event,frames) or not family_evidence:
+            raise EventConflict('Complete, current family evidence is required.')
+        evidence=report['evidence_frame_indices']
+        decision=decide_in_transaction(connection,event,frames,'uncertain',evidence,family_evidence=family_evidence)
+        if decision['decision']!='exempted':
+            raise EventConflict('The whole-burst family evidence is no longer valid.')
+        from server_faces import verified_sightings
+        members=verified_sightings(connection,event,frames,family_evidence)
+        if not members:
+            raise EventConflict('No currently enrolled member was confirmed.')
+        report.update(alarm_decision=decision,family_members=members,review_reason='inconclusive_visual',
+                      resolved_at=store.now())
+        _resolved_family_description(report)
+        _family_photo_links(report,event_key)
+        _retain_frames(frames)
+        _set_state(connection,event_key,'exempted',report)
+    return report
+
+
+def fail_event(event_key, error, *, sightings=None, face_check=None):
     with store.db() as connection:
         connection.execute('BEGIN IMMEDIATE')
         row = connection.execute('SELECT * FROM events WHERE id=?', (event_key,)).fetchone()
@@ -259,6 +375,7 @@ def fail_event(event_key, error):
         error = str(error)[:4000] or 'Event analysis failed; manual review required.'
         frames=frames_for(connection,event_key)
         report = build_report(dict(row),frames,'uncertain',error)
+        _record_sightings(connection,dict(row),frames,report,sightings,face_check)
         from alarm_policy import decide_in_transaction
         report['model_verdict']='uncertain'
         report['alarm_decision']=decide_in_transaction(connection,dict(row),frames,'uncertain',[])
@@ -282,14 +399,18 @@ def decide_event(event_key, action, description, owner_id=None):
         if row is None or row['state'] != 'review':
             raise ReviewConflict('This event is no longer awaiting review. Refresh the list.')
         event, frames = dict(row), frames_for(connection, event_key)
-        if action == 'retry' and _missing(event, frames):
-            raise ReviewConflict('Incomplete events cannot be retried; review or use a new event ID.')
+        if action == 'retry' and not frames:
+            raise ReviewConflict('There are no received photos to analyze.')
         if action != 'dismiss':
             _require_files(frames)
         report = None if action == 'retry' else build_report(
             event, frames, 'suspicious' if action == 'keep' else 'normal', description, review_source='human')
         state = {'keep': 'suspicious', 'dismiss': 'discarded', 'retry': 'queued'}[action]
         if report is not None:
+            previous = json.loads(event['report']) if event['report'] else {}
+            for field in ('family_members','family_check'):
+                if field in previous:
+                    report[field] = previous[field]
             from alarm_policy import decide_in_transaction
             # Human keep has no validated actor attribution. It conservatively alerts.
             decision=decide_in_transaction(connection,event,frames,'suspicious' if action=='keep' else 'normal',[])

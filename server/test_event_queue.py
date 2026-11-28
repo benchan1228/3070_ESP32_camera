@@ -8,6 +8,7 @@ import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,6 +24,13 @@ class EventQueueTests(unittest.TestCase):
         self.assertIsNotNone(importlib.util.find_spec('event_queue'), 'event queue implementation is missing')
         import event_queue
         self.queue = event_queue
+        timing = patch.dict(os.environ, {'EVENT_WAIT_SECONDS': '75', 'EVENT_MAX_WAIT_SECONDS': '300'})
+        timing.start()
+        self.addCleanup(timing.stop)
+        received_clock = patch.object(store, 'now', side_effect=lambda:
+            datetime.fromtimestamp(self.queue.time.time(), timezone.utc).isoformat())
+        received_clock.start()
+        self.addCleanup(received_clock.stop)
         with store.db() as connection:
             for table in ('jobs', 'events', 'push_events', 'push_deliveries'):
                 connection.execute('DELETE FROM ' + table)
@@ -49,6 +57,20 @@ class EventQueueTests(unittest.TestCase):
         with store.db() as connection:
             event = dict(connection.execute('SELECT * FROM events WHERE id=?', (key,)).fetchone())
             return event, self.queue.frames_for(connection, key)
+
+    def append_frame(self, event_key, index):
+        event, _ = self.rows(event_key)
+        with store.db() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            self.queue.ensure_event(connection, event['device'], event['event'], event['owner_id'], event['expected_frames'])
+            frame_id = uuid.uuid4().hex * 2
+            connection.execute('''INSERT INTO jobs
+                (id,digest,device,event,photo_index,night,received,state,owner_id,event_key)
+                VALUES(?,?,?,?,?,?,?,?,?,?)''',
+                (frame_id, frame_id, event['device'], event['event'], index, 0, store.now(),
+                 'collecting', event['owner_id'], event_key))
+            (store.INCOMING / (frame_id + '.jpg')).write_bytes(b'synthetic frame')
+            return self.queue.register_frame(connection, event_key)
 
     def pushed(self):
         with store.db() as connection:
@@ -93,6 +115,10 @@ class EventQueueTests(unittest.TestCase):
             with self.subTest(value=value), patch.dict(os.environ, {'EVENT_WAIT_SECONDS': value}):
                 with self.assertRaises(ValueError):
                     self.seed(())
+        for value in ('0', '-1', 'nan', 'inf', 'bad', '74'):
+            with self.subTest(maximum=value), patch.dict(os.environ, {'EVENT_MAX_WAIT_SECONDS': value}):
+                with self.assertRaises(ValueError):
+                    self.seed(())
         for count in (0, 6, True, 1.5):
             with self.subTest(count=count), self.assertRaises(ValueError):
                 self.seed((), expected=count)
@@ -100,12 +126,15 @@ class EventQueueTests(unittest.TestCase):
             with self.subTest(index=index), self.assertRaises(self.queue.EventConflict):
                 self.seed((index,))
 
-    def test_deadline_creates_private_incomplete_report_without_push(self):
+    def test_deadline_queues_available_frames_and_incomplete_normal_stays_private(self):
         with patch('event_queue.time.time', return_value=100):
             key = self.seed((4, 2))
-        with patch('event_queue.time.time', return_value=131):
+        with patch('event_queue.time.time', return_value=176):
             self.assertEqual(self.queue.expire_events(), 1)
             self.assertEqual(self.queue.expire_events(), 0)
+        event, frames = self.claim()
+        self.assertEqual([f['photo_index'] for f in frames],[2,4])
+        self.queue.finish_event(event, frames, 'normal', 'Ordinary activity.')
         event, frames = self.rows(key)
         report = json.loads(event['report'])
         self.assertEqual(event['state'], 'review')
@@ -113,11 +142,110 @@ class EventQueueTests(unittest.TestCase):
         self.assertFalse(report['input_complete'])
         self.assertEqual(report['frame_count'], 2)
         self.assertEqual(report['missing_indices'], [1, 3, 5])
+        self.assertEqual(report['model_verdict'], 'normal')
+        self.assertEqual(report['alarm_decision']['decision'], 'review')
+        self.assertIn('2 of 5 photos',report['description'])
         self.assertEqual(report['evidence_frame_indices'], [])
         self.assertIn('/api/review/' + key + '/photo?frame_index=2', report['photo_url'])
         self.assertEqual(self.pushed(), [])
         self.assertTrue(all((store.INCOMING / (frame['id'] + '.jpg')).is_file() for frame in frames))
         self.assertIsNone(self.queue.claim_event())
+
+    def test_slow_upload_progress_extends_only_until_complete(self):
+        with patch('event_queue.time.time', return_value=100):
+            key = self.seed((1,))
+        self.assertEqual(self.rows(key)[0]['deadline'], 175)
+        for index, received in ((2, 145), (3, 190), (4, 235)):
+            with patch('event_queue.time.time', return_value=received):
+                self.assertEqual(self.queue.expire_events(), 0)
+                self.assertEqual(self.append_frame(key, index), 'collecting')
+            self.assertEqual(self.rows(key)[0]['deadline'], received + 75)
+        with patch('event_queue.time.time', return_value=280):
+            self.assertEqual(self.append_frame(key, 5), 'queued')
+            event, frames = self.claim()
+        self.assertEqual(event['id'], key)
+        self.assertEqual(len(frames), 5)
+
+    def test_unlocalized_partial_alert_and_family_match(self):
+        for evidence, state in (([], 'review'), ([4], 'suspicious')):
+            key=self.seed((4,))
+            with store.db() as connection:self.queue.seal_event(connection,key)
+            with patch('server_faces.valid_evidence',return_value=True) as family_check:
+                report=self.queue.finish_event(*self.claim(), 'suspicious','Visible action.',None,evidence,
+                                               family_evidence={'family':'match'})
+            self.assertEqual(self.rows(key)[0]['state'],state)
+            self.assertEqual(report['model_verdict'],'suspicious')
+            self.assertTrue(report['photo_url'].startswith('/api/review/' if state=='review' else '/photos/'))
+            family_check.assert_not_called()
+
+    def test_duplicate_registration_and_preflight_do_not_extend_deadline(self):
+        with patch('event_queue.time.time', return_value=100):
+            key = self.seed((1,))
+        with patch('event_queue.time.time', return_value=150), store.db() as connection:
+            event, _ = self.rows(key)
+            self.queue.ensure_event(connection, event['device'], event['event'], event['owner_id'], 5)
+            self.queue.register_frame(connection, key)
+        self.assertEqual(self.rows(key)[0]['deadline'], 175)
+
+    def test_absolute_collection_cap_and_no_reopening_expired_events(self):
+        with patch.dict(os.environ, {'EVENT_MAX_WAIT_SECONDS': '120'}):
+            with patch('event_queue.time.time', return_value=100):
+                key = self.seed((1,))
+            with patch('event_queue.time.time', return_value=160):
+                self.append_frame(key, 2)
+            self.assertEqual(self.rows(key)[0]['deadline'], 220)
+            with patch('event_queue.time.time', return_value=210):
+                self.append_frame(key, 3)
+            self.assertEqual(self.rows(key)[0]['deadline'], 220)
+            with patch('event_queue.time.time', return_value=220):
+                with self.assertRaises(self.queue.EventConflict):
+                    self.append_frame(key, 4)
+                self.assertEqual(self.queue.expire_events(), 1)
+                with self.assertRaises(self.queue.EventConflict):
+                    self.append_frame(key, 4)
+        event, frames = self.claim()
+        report=self.queue.finish_event(event,frames,'uncertain','Partial view.')
+        self.assertEqual(report['missing_indices'], [4, 5])
+        self.assertTrue(all((store.INCOMING / (frame['id'] + '.jpg')).is_file() for frame in frames))
+
+    def test_explicit_grace_override_is_honored_and_bounded(self):
+        with patch.dict(os.environ, {'EVENT_WAIT_SECONDS': '12.5', 'EVENT_MAX_WAIT_SECONDS': '25'}):
+            with patch('event_queue.time.time', return_value=100):
+                key = self.seed((1,))
+            with patch('event_queue.time.time', return_value=110):
+                self.append_frame(key, 2)
+            self.assertEqual(self.rows(key)[0]['deadline'], 122.5)
+            with patch('event_queue.time.time', return_value=120):
+                self.append_frame(key, 3)
+            self.assertEqual(self.rows(key)[0]['deadline'], 125)
+
+    def test_long_existing_grace_override_has_a_compatible_default_cap(self):
+        with patch.dict(os.environ, {'EVENT_WAIT_SECONDS': '600'}):
+            os.environ.pop('EVENT_MAX_WAIT_SECONDS', None)
+            with patch('event_queue.time.time', return_value=100):
+                key = self.seed((1,))
+            with patch('event_queue.time.time', return_value=650):
+                self.append_frame(key, 2)
+        self.assertEqual(self.rows(key)[0]['deadline'], 700)
+
+    def test_timezone_aware_legacy_receipt_and_frozen_capture_time_are_supported(self):
+        with patch('event_queue.time.time', return_value=100):
+            key = self.seed((1,))
+        with store.db() as connection:
+            connection.execute('UPDATE events SET received=? WHERE id=?', ('1970-01-01T08:01:40+08:00', key))
+            connection.execute('UPDATE jobs SET captured_at=? WHERE event_key=?', ('2099-01-01T00:00:00Z', key))
+        with patch('event_queue.time.time', return_value=150):
+            self.append_frame(key, 2)
+        self.assertEqual(self.rows(key)[0]['deadline'], 225)
+
+    def test_legacy_timestamp_does_not_break_or_reopen_collection(self):
+        with patch('event_queue.time.time', return_value=100):
+            key = self.seed((1,))
+        with store.db() as connection:
+            connection.execute('UPDATE events SET received=? WHERE id=?', ('legacy local time', key))
+        with patch('event_queue.time.time', return_value=150):
+            self.append_frame(key, 2)
+        self.assertEqual(self.rows(key)[0]['deadline'], 175)
 
     def test_suspicious_retains_every_frame_one_event_report_one_outbox(self):
         key = self.seed((5, 1, 3, 2, 4))
@@ -222,6 +350,7 @@ class EventQueueTests(unittest.TestCase):
         with store.db() as connection:
             connection.execute('UPDATE events SET deadline=0 WHERE id=?', (key,))
         self.queue.expire_events()
+        self.queue.finish_event(*self.claim(), 'uncertain', 'Partly obscured.')
         with self.assertRaises(FileNotFoundError):
             manual_review.decide(key, 'keep', 'Human decision', owner_id=8)
         result = manual_review.decide(key, 'keep', 'Human decision', owner_id=7)
@@ -236,13 +365,22 @@ class EventQueueTests(unittest.TestCase):
         with self.assertRaises(manual_review.ReviewConflict):
             manual_review.decide(key, 'dismiss', 'Second decision', owner_id=7)
 
-    def test_manual_retry_requires_complete_existing_files_and_clears_error_report(self):
+    def test_manual_retry_requires_received_files_and_clears_error_report(self):
+        empty = self.seed(())
+        with store.db() as connection:
+            connection.execute("UPDATE events SET state='review' WHERE id=?", (empty,))
+        with self.assertRaises(manual_review.ReviewConflict):
+            manual_review.decide(empty, 'retry', 'Retry', owner_id=7)
         incomplete = self.seed((1, 2))
         with store.db() as connection:
             connection.execute('UPDATE events SET deadline=0 WHERE id=?', (incomplete,))
         self.queue.expire_events()
-        with self.assertRaises(manual_review.ReviewConflict):
-            manual_review.decide(incomplete, 'retry', 'Retry', owner_id=7)
+        self.queue.finish_event(*self.claim(), 'normal', 'Ordinary activity.')
+        manual_review.decide(incomplete, 'retry', 'Retry', owner_id=7)
+        partial, frames = self.claim()
+        self.assertEqual(partial['id'], incomplete)
+        self.assertEqual([frame['photo_index'] for frame in frames],[1,2])
+        self.queue.finish_event(partial, frames, 'uncertain', 'Person partly visible.')
         key = self.seed()
         event, frames = self.claim()
         self.queue.fail_event(key, 'Temporary model error')
@@ -292,7 +430,7 @@ class EventQueueTests(unittest.TestCase):
             connection.execute('BEGIN IMMEDIATE')
             connection.execute('UPDATE events SET deadline=0 WHERE id=?', (key,))
             self.assertEqual(self.queue.expire_events(connection), 1)
-            self.assertEqual(connection.execute('SELECT state FROM events WHERE id=?', (key,)).fetchone()[0], 'review')
+            self.assertEqual(connection.execute('SELECT state FROM events WHERE id=?', (key,)).fetchone()[0], 'queued')
             connection.rollback()
         self.assertEqual(self.rows(key)[0]['state'], 'collecting')
 

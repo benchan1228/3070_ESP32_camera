@@ -41,7 +41,7 @@ def device_owner(request, device, connection):
     legacy=os.environ.get('UPLOAD_TOKEN','')
     if legacy and not hmac.compare_digest(authorization.encode(),('Bearer '+legacy).encode()):
         raise HTTPException(401,'Invalid upload token')
-    return None
+    return getattr(request.app.state, 'shared_owner_id', None)
 
 
 class Assignment(BaseModel):

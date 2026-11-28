@@ -17,6 +17,13 @@ class AlarmPolicyTests(unittest.TestCase):
 
     def test_confirmed_family_actor_only_is_exempted(self):
         self.assertEqual(self.evaluate(),'exempted')
+
+    def test_confirmed_handheld_knife_alerts_even_for_a_recognised_actor(self):
+        from alarm_policy import evaluate_alarm
+        decision=evaluate_alarm('suspicious',self.assessment,self.tracks,lambda identity:True,
+                                enabled=True,evidence_frame_indices=[1],activity_type='knife_held')
+        self.assertEqual(decision['decision'],'alert')
+        self.assertEqual(decision['family_exemption_blocked'],'knife_held')
     def test_unknown_actor_with_family_target_alerts(self):
         self.assessment['actions'][0].update(actor_track_id='p2',target_track_ids=['p1'])
         self.assertEqual(self.evaluate(),'alert')
@@ -39,6 +46,12 @@ class AlarmPolicyTests(unittest.TestCase):
         self.assertEqual(self.evaluate('normal'),'review')
     def test_normal_with_explicit_unknown_suspicious_actor_keeps_alert(self):
         self.assessment['actions'][0]['actor_track_id']='p2'
+        self.assertEqual(self.evaluate('normal'),'alert')
+    def test_normal_and_lone_eyewear_actor_claim_go_to_review(self):
+        self.assessment['actions'][0].update(actor_track_id='p2',
+            description='P2 looks directly at the camera and adjusts his glasses.')
+        self.assertEqual(self.evaluate('normal'),'review')
+        self.assessment['actions'][0]['description']='Wearing glasses, P2 strikes another person.'
         self.assertEqual(self.evaluate('normal'),'alert')
     def test_evidence_frame_without_current_identity_not_exempt(self):
         self.tracks['tracks'][0]['observations'].append({'frame_index':2,'bbox':[0,0,40,100],'identity':None})

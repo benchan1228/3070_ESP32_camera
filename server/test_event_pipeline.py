@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 temporary = tempfile.TemporaryDirectory(prefix='event-api-tests-')
 os.environ['CAMERA_DATA_DIR'] = temporary.name
 os.environ['EVENT_WAIT_SECONDS'] = '30'
+os.environ.setdefault('SHARED_DASHBOARD', '0')
 os.environ.pop('GOOGLE_APPLICATION_CREDENTIALS', None)
 import main
 import store
@@ -127,12 +128,13 @@ class EventPipelineTests(unittest.TestCase):
         self.assertEqual(self.upload(2).status_code,409)
         self.assertTrue(self.upload(1).json()['duplicate'])
         self.assertEqual(self.alarm().text,'review')
-    def test_missing_frames_private_review_and_cannot_retry_incomplete(self):
+    def test_missing_frames_private_review_and_retry_available_photos(self):
         one=self.upload(1).json()
         with store.db() as c:c.execute('UPDATE events SET deadline=0')
-        model=FakeModels()
+        model=FakeModels('normal',evidence=[1])
         worker.process_one(model)
-        self.assertEqual(model.calls,[])
+        self.assertEqual(len(model.calls),1)
+        self.assertEqual([f['photo_index'] for f in model.calls[0][1]],[1])
         items=self.client.get('/api/review').json()['items']
         self.assertEqual(len(items),1)
         event=items[0]
@@ -141,7 +143,10 @@ class EventPipelineTests(unittest.TestCase):
         self.assertEqual(self.client.get(event['frames'][0]['photo_url']).content,self.jpeg)
         self.assertEqual(self.client.get('/photos/'+one['job_id']+'.jpg').status_code,404)
         self.assertEqual(self.client.post('/api/review/'+event['id'],headers=self.csrf,
-            json={'action':'retry','description':'Retry'}).status_code,409)
+            json={'action':'retry','description':'Retry'}).status_code,200)
+        self.assertTrue(worker.process_one(model))
+        self.assertEqual(len(model.calls),2)
+        self.assertEqual(self.alarm().text,'review')
         keep=self.client.post('/api/review/'+event['id'],headers=self.csrf,
             json={'action':'keep','description':'Visible damage confirmed'})
         self.assertEqual(keep.status_code,200,keep.text)
@@ -149,6 +154,35 @@ class EventPipelineTests(unittest.TestCase):
         report=self.client.get('/api/analysis/latest').json()
         self.assertEqual(report['activity_type'],'suspicious')
         self.assertFalse(report['input_complete'])
+    def test_sealed_partial_can_alert_once_without_filling_gaps(self):
+        from event_queue import seal_event
+        first=self.upload(1).json()
+        self.upload(4)
+        self.upload(5)
+        with store.db() as c:
+            self.assertTrue(seal_event(c,first['event_key']))
+            self.assertFalse(seal_event(c,first['event_key']))
+        model=FakeModels('suspicious',evidence=[4])
+        self.assertTrue(worker.process_one(model))
+        self.assertEqual([f['photo_index'] for f in model.calls[0][1]],[1,4,5])
+        self.assertEqual(self.alarm().text,'suspicious')
+        report=self.client.get('/api/analysis/latest').json()
+        self.assertEqual(report['missing_indices'],[2,3])
+        self.assertEqual(report['evidence_frame_indices'],[4])
+        self.assertFalse(report['input_complete'])
+        self.assertIn('3 of 5',report['description'])
+        with store.db() as c:
+            self.assertFalse(seal_event(c,first['event_key']))
+            self.assertEqual(c.execute('SELECT count(*) FROM push_events WHERE id=?',(first['event_key'],)).fetchone()[0],1)
+    def test_partial_no_person_keeps_photos_for_review(self):
+        first=self.upload(3).json()
+        with store.db() as c:c.execute('UPDATE events SET deadline=0')
+        model=FakeModels(people=[False])
+        self.assertTrue(worker.process_one(model))
+        self.assertEqual(model.calls,[])
+        self.assertEqual(self.alarm().text,'review')
+        self.assertTrue((store.INCOMING/(first['job_id']+'.jpg')).is_file())
+        self.assertIn('Manual review required',self.client.get('/api/review').json()['items'][0]['description'])
     def test_normal_deletes_all_and_generic_suspicious_still_alerts(self):
         self.full()
         worker.process_one(FakeModels('normal',evidence=[]))
@@ -159,13 +193,71 @@ class EventPipelineTests(unittest.TestCase):
         self.full('second')
         worker.process_one(FakeModels(subtype='property_damage'))
         self.assertEqual(self.client.get('/api/analysis/latest').json()['activity_type'],'suspicious')
-    def test_no_yolo_or_uncertain_retains_whole_group(self):
-        for event,model in [('no-person',FakeModels(people=[False]*5)),('uncertain',FakeModels('uncertain',evidence=[]))]:
-            self.full(event)
-            worker.process_one(model)
-            self.assertEqual(self.alarm(event).text,'review')
-        self.assertEqual(len(list(store.INCOMING.glob('*.jpg'))),10)
-        self.assertEqual(len(self.client.get('/api/review').json()['items']),2)
+    def test_latest_burst_summary_distinguishes_processing_workers_and_reviewers(self):
+        def latest():
+            return self.client.get('/api/health').json()['recent_burst']
+        self.assertIsNone(latest())
+        self.upload(1)
+        self.assertIsNone(latest()['source'])
+        for index in range(2,6):
+            self.upload(index)
+        self.assertEqual(latest()['state'], 'queued')
+        worker.process_one(FakeModels('normal',evidence=[]))
+        summary = latest()
+        self.assertEqual((summary['source'],summary['outcome'],summary['state']),('worker','normal','discarded'))
+        self.assertEqual(summary['description'],'Visible actions across the event.')
+        self.assertTrue(summary['analyzed_at'])
+        self.assertNotIn('report', summary)
+        self.assertIsNone(self.other_client.get('/api/health').json()['recent_burst'])
+        self.assertEqual(self.client.get('/api/analysis/history').json()['items'],[])
+        self.full('failed')
+        with patch.object(FakeModels, 'assess_event', side_effect=ValueError('/private/internal/details')):
+            worker.process_one(FakeModels())
+        self.assertEqual(latest()['source'], 'review')
+        self.assertIsNone(latest()['outcome'])
+        self.assertIsNone(latest()['description'])
+        item=self.client.get('/api/review').json()['items'][0]
+        result=self.client.post('/api/review/'+item['id'],headers=self.csrf,json={'action':'dismiss'})
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertEqual((latest()['source'],latest()['outcome']),('human','normal'))
+
+    def test_latest_burst_conflicts_report_stored_decision_without_reclassifying_history(self):
+        from behavior_safety import CONFLICT_REVIEW_MESSAGE
+        description = 'The man cut his neck with a knife.'
+        self.full('conflict-summary')
+        for state, verdict, reviewer, text, conflict in [
+            ('discarded','normal',None,description,True),
+            ('discarded','normal','human',description,False),
+            ('discarded','normal',None,'The person is cutting paper at the table.',False),
+            ('exempted','suspicious',None,description,False),
+            ('review','uncertain',None,CONFLICT_REVIEW_MESSAGE+' Internal test details',True),
+            ('review','uncertain',None,'/private/internal/details',False),
+        ]:
+            with self.subTest(state=state,verdict=verdict,reviewer=reviewer,text=text):
+                report = json.dumps({'model_verdict':verdict,'description':text,'review_source':reviewer})
+                with store.db() as connection:
+                    connection.execute('UPDATE events SET state=?, report=? WHERE event=?',(state,report,'conflict-summary'))
+                summary = self.client.get('/api/health').json()['recent_burst']
+                self.assertEqual(summary['assessment_conflict'],conflict)
+                self.assertEqual(summary['state'],state)
+                self.assertEqual(summary['outcome'],None if state=='review' else verdict)
+                self.assertEqual(summary['description'],None if state=='review' else text)
+                with store.db() as connection:
+                    saved = connection.execute('SELECT state,report FROM events WHERE event=?',('conflict-summary',)).fetchone()
+                    self.assertEqual((saved['state'],saved['report']),(state,report))
+
+    def test_no_person_discarded_and_uncertain_retained_for_review(self):
+        self.full('no-person')
+        model = FakeModels(people=[False]*5)
+        worker.process_one(model)
+        self.assertEqual(self.alarm('no-person').text,'normal')
+        self.assertEqual(model.calls, [])
+        self.assertEqual(list(store.INCOMING.glob('*.jpg')), [])
+        self.full('uncertain')
+        worker.process_one(FakeModels('uncertain',evidence=[]))
+        self.assertEqual(self.alarm('uncertain').text,'review')
+        self.assertEqual(len(list(store.INCOMING.glob('*.jpg'))),5)
+        self.assertEqual(len(self.client.get('/api/review').json()['items']),1)
         self.assertEqual(self.client.get('/api/photos').json(),[])
     def test_cross_owner_event_report_photos_review_and_device_state(self):
         self.full()
