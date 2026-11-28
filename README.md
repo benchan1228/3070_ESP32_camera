@@ -10,7 +10,7 @@ Sentinel is a wireless, motion-triggered home surveillance system combining an E
 
 | Path | Description |
 | --- | --- |
-| [`CameraWebServer_Samplecode/`](CameraWebServer_Samplecode/) | **Primary wireless doorway firmware** (Arduino-ESP32): PIR deep sleep, `OV3660` 640 × 480 raw-to-JPEG burst (5 photos) + 5 s `INMP441` audio, HTTPS upload via Cloudflare, 30 s pulsing alarm, and two-way `I2S` intercom (`90 s` idle keep-awake). See [`SHARED-DASHBOARD.md`](CameraWebServer_Samplecode/SHARED-DASHBOARD.md) and [`AUDIO-SETUP.md`](CameraWebServer_Samplecode/AUDIO-SETUP.md). |
+| [`firmware/CameraWebServer_Samplecode/`](firmware/CameraWebServer_Samplecode/) | **Primary wireless doorway firmware** (Arduino-ESP32): PIR deep sleep, `OV3660` 640 × 480 raw-to-JPEG burst (5 photos) + 5 s `INMP441` audio, HTTPS upload via Cloudflare, 30 s pulsing alarm, and two-way `I2S` intercom (`90 s` idle keep-awake). See [`SHARED-DASHBOARD.md`](firmware/CameraWebServer_Samplecode/SHARED-DASHBOARD.md) and [`AUDIO-SETUP.md`](firmware/CameraWebServer_Samplecode/AUDIO-SETUP.md). |
 | [`firmware/camera/`](firmware/camera/) | Alternative modular camera firmware profile supporting 1920 × 1080 capture, LAN MJPEG preview for the LCD viewer, and optional on-device face identity (`V2` upload protocol). |
 | [`firmware/lcd_viewer/`](firmware/lcd_viewer/) | Optional **Waveshare ESP32-S3-Touch-LCD-2.8 V2** local LAN MJPEG touchscreen viewer (`LVGL 8.3.10`). |
 | [`server/`](server/) | FastAPI ingestion & dashboard (`main.py`), `YOLOv8n` + `Qwen2.5-VL-7B` + LoRA worker (`worker.py`), `behavior_safety.py` self-consistency verifier, `YuNet` + `SFace` family recognition (`server_faces.py`), two-way intercom (`intercom_api.py`), Firebase push, and 35 automated test suites (`run_tests.py`). See [`AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md). |
@@ -21,7 +21,7 @@ Sentinel is a wireless, motion-triggered home surveillance system combining an E
 
 ## Features
 
-- **Motion-triggered evidence:** PIR wake from deep sleep captures a five-photo burst (`640 × 480` raw-to-JPEG on `OV3660` in [`CameraWebServer_Samplecode/`](CameraWebServer_Samplecode/), or up to `1920 × 1080` in [`firmware/camera/`](firmware/camera/)) alongside ~4–5 seconds of 16 kHz mono `INMP441` audio. A light sensor controls white LED dark-scene illumination; uploads retain event and frame identifiers over HTTPS.
+- **Motion-triggered evidence:** PIR wake from deep sleep captures a five-photo burst (`640 × 480` raw-to-JPEG on `OV3660` in [`firmware/CameraWebServer_Samplecode/`](firmware/CameraWebServer_Samplecode/), or up to `1920 × 1080` in [`firmware/camera/`](firmware/camera/)) alongside ~4–5 seconds of 16 kHz mono `INMP441` audio. A light sensor controls white LED dark-scene illumination; uploads retain event and frame identifiers over HTTPS.
 - **Local live view (optional LCD profile):** the LCD receives 320 × 240 MJPEG directly from the camera (`firmware/camera/`). Viewing uses an authenticated, renewable session. Event capture has priority and temporarily pauses preview.
 - **Touchscreen setup:** independently configure Wi-Fi and camera pairing, save settings in NVS, view connection status and show a UTC+8 network-synchronized clock. USB serial provisioning is also available.
 - **Shared & multi-user web dashboard + Android app:** defaults to passwordless **Shared Dashboard mode** (`SHARED_DASHBOARD=1`) for household doorway monitoring, while preserving full administrator/viewer multi-user authentication (`SHARED_DASHBOARD=0`), device ownership, event history, burst recordings, remote alarm silence, and full two-way intercom.
@@ -94,7 +94,7 @@ git clone https://github.com/benchan1228/3070_ESP32_camera.git
 cd 3070_ESP32_camera
 ```
 
-Commands below run from the repository root unless stated otherwise. Local credentials, media/databases, SDKs, model weights and generated firmware are not included in the repository. For the AutoDL GPU + Cloudflare Quick Tunnel production deployment used with [`CameraWebServer_Samplecode/`](CameraWebServer_Samplecode/SHARED-DASHBOARD.md), see [`server/AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md).
+Commands below run from the repository root unless stated otherwise. Local credentials, media/databases, SDKs, model weights and generated firmware are not included in the repository. For the AutoDL GPU + Cloudflare Quick Tunnel production deployment used with [`firmware/CameraWebServer_Samplecode/`](firmware/CameraWebServer_Samplecode/SHARED-DASHBOARD.md), see [`server/AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md).
 
 ### 2. Start the web application and CPU review worker
 

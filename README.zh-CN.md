@@ -10,7 +10,7 @@ Sentinel 是一套低功耗无线运动触发家庭安防系统，结合门前 E
 
 | 路径 | 说明 |
 | --- | --- |
-| [`CameraWebServer_Samplecode/`](CameraWebServer_Samplecode/) | **主用无线门前低功耗固件**（Arduino-ESP32）：PIR 深度睡眠唤醒、`OV3660` 640 × 480 原始帧软件 JPEG 编码（5 连拍）+ 5 秒 `INMP441` 录音、Cloudflare HTTPS 上传、30 秒脉冲声光报警与双工 `I2S` 语音对讲（空闲 90 秒保活）。详见 [`SHARED-DASHBOARD.md`](CameraWebServer_Samplecode/SHARED-DASHBOARD.md) 与 [`AUDIO-SETUP.md`](CameraWebServer_Samplecode/AUDIO-SETUP.md)。 |
+| [`firmware/CameraWebServer_Samplecode/`](firmware/CameraWebServer_Samplecode/) | **主用无线门前低功耗固件**（Arduino-ESP32）：PIR 深度睡眠唤醒、`OV3660` 640 × 480 原始帧软件 JPEG 编码（5 连拍）+ 5 秒 `INMP441` 录音、Cloudflare HTTPS 上传、30 秒脉冲声光报警与双工 `I2S` 语音对讲（空闲 90 秒保活）。详见 [`SHARED-DASHBOARD.md`](firmware/CameraWebServer_Samplecode/SHARED-DASHBOARD.md) 与 [`AUDIO-SETUP.md`](firmware/CameraWebServer_Samplecode/AUDIO-SETUP.md)。 |
 | [`firmware/camera/`](firmware/camera/) | 备选模块化摄像头固件配置，支持 1920 × 1080 抓拍、LCD 局域网 MJPEG 实时预览及可选板端人脸身份识别（`V2` 上传协议）。 |
 | [`firmware/lcd_viewer/`](firmware/lcd_viewer/) | 可选 **Waveshare ESP32-S3-Touch-LCD-2.8 V2** 局域网触屏查看器固件（`LVGL 8.3.10`）。 |
 | [`server/`](server/) | FastAPI 接收与监控后台（`main.py`）、`YOLOv8n` + `Qwen2.5-VL-7B` + LoRA 推理进程（`worker.py`）、`behavior_safety.py` 自洽性校验、服务端 `YuNet` + `SFace` 熟人识别（`server_faces.py`）、双向语音对讲（`intercom_api.py`）、Firebase 推送及 35 套自动化测试（`run_tests.py`）。详见 [`AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md)。 |
@@ -21,7 +21,7 @@ Sentinel 是一套低功耗无线运动触发家庭安防系统，结合门前 E
 
 ## 主要功能
 
-- **运动触发采集：** PIR 唤醒深度睡眠中的 ESP32-S3，采集 5 张连拍照片（[`CameraWebServer_Samplecode/`](CameraWebServer_Samplecode/) 下为 `OV3660` 640 × 480 原始帧转 JPEG，[`firmware/camera/`](firmware/camera/) 下最高 1920 × 1080）及约 4–5 秒 16 kHz 单声道 `INMP441` 音频。通过光线传感器自动开启白光 LED 补光，并通过 HTTPS 按事件编号上传。
+- **运动触发采集：** PIR 唤醒深度睡眠中的 ESP32-S3，采集 5 张连拍照片（[`firmware/CameraWebServer_Samplecode/`](firmware/CameraWebServer_Samplecode/) 下为 `OV3660` 640 × 480 原始帧转 JPEG，[`firmware/camera/`](firmware/camera/) 下最高 1920 × 1080）及约 4–5 秒 16 kHz 单声道 `INMP441` 音频。通过光线传感器自动开启白光 LED 补光，并通过 HTTPS 按事件编号上传。
 - **局域网实时预览（可选 LCD 固件）：** LCD 直接接收摄像头的 320 × 240 MJPEG 视频。预览需要配对凭据和可续期会话；事件采集优先，会临时暂停预览。
 - **触屏配置与时钟：** Wi-Fi 和摄像头设置可以独立保存到 NVS，支持连接状态查看、UTC+8 网络校时，以及 USB 串口配置。
 - **共享与多账户网页监控后台 + Android 应用：** 默认启用免登录**共享看板模式**（`SHARED_DASHBOARD=1`），便于家庭成员直接查看门前动态、远程关闭警报与双向语音对讲；同时保留完整管理员/普通用户多账户隔离模式（`SHARED_DASHBOARD=0`）。
@@ -94,7 +94,7 @@ git clone https://github.com/benchan1228/3070_ESP32_camera.git
 cd 3070_ESP32_camera
 ```
 
-除特别说明外，以下命令均从仓库根目录执行。仓库不包含本地凭据、媒体/数据库、SDK、模型权重或生成的固件。如需在 AutoDL GPU 实例上启动与 [`CameraWebServer_Samplecode/`](CameraWebServer_Samplecode/SHARED-DASHBOARD.md) 配套的共享看板与 Cloudflare 隧道，请直接参考 [`server/AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md)。
+除特别说明外，以下命令均从仓库根目录执行。仓库不包含本地凭据、媒体/数据库、SDK、模型权重或生成的固件。如需在 AutoDL GPU 实例上启动与 [`firmware/CameraWebServer_Samplecode/`](firmware/CameraWebServer_Samplecode/SHARED-DASHBOARD.md) 配套的共享看板与 Cloudflare 隧道，请直接参考 [`server/AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md)。
 
 ### 2. 启动网页与 CPU 人工复核 worker
 
