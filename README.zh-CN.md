@@ -10,18 +10,19 @@ Sentinel 是一套低功耗无线运动触发家庭安防系统，结合门前 E
 
 | 路径 | 说明 |
 | --- | --- |
-| [`firmware/CameraWebServer_Samplecode/`](firmware/CameraWebServer_Samplecode/) | **主用无线门前低功耗固件**（Arduino-ESP32）：PIR 深度睡眠唤醒、`OV3660` 640 × 480 原始帧软件 JPEG 编码（5 连拍）+ 5 秒 `INMP441` 录音、Cloudflare HTTPS 上传、30 秒脉冲声光报警与双工 `I2S` 语音对讲（空闲 90 秒保活）。详见 [`SHARED-DASHBOARD.md`](firmware/CameraWebServer_Samplecode/SHARED-DASHBOARD.md) 与 [`AUDIO-SETUP.md`](firmware/CameraWebServer_Samplecode/AUDIO-SETUP.md)。 |
-| [`firmware/camera/`](firmware/camera/) | 备选模块化摄像头固件配置，支持 1920 × 1080 抓拍、LCD 局域网 MJPEG 实时预览及可选板端人脸身份识别（`V2` 上传协议）。 |
+| [`firmware/camera/`](firmware/camera/) | **主用无线门前低功耗固件**（Arduino-ESP32）：PIR 深度睡眠唤醒、`OV3660` 640 × 480 原始帧软件 JPEG 编码（5 连拍）+ 5 秒 `INMP441` 录音、Cloudflare HTTPS 上传、30 秒脉冲声光报警与双工 `I2S` 语音对讲（空闲 90 秒保活）。详见 [`SHARED-DASHBOARD.md`](firmware/camera/SHARED-DASHBOARD.md) 与 [`AUDIO-SETUP.md`](firmware/camera/AUDIO-SETUP.md)。 |
+| [`firmware/camera/lan_preview/`](firmware/camera/lan_preview/) | 备选模块化摄像头固件配置，支持 1920 × 1080 抓拍、LCD 局域网 MJPEG 实时预览及可选板端人脸身份识别（`V2` 上传协议）。 |
 | [`firmware/lcd_viewer/`](firmware/lcd_viewer/) | 可选 **Waveshare ESP32-S3-Touch-LCD-2.8 V2** 局域网触屏查看器固件（`LVGL 8.3.10`）。 |
 | [`server/`](server/) | FastAPI 接收与监控后台（`main.py`）、`YOLOv8n` + `Qwen2.5-VL-7B` + LoRA 推理进程（`worker.py`）、`behavior_safety.py` 自洽性校验、服务端 `YuNet` + `SFace` 熟人识别（`server_faces.py`）、双向语音对讲（`intercom_api.py`）、Firebase 推送及 35 套自动化测试（`run_tests.py`）。详见 [`AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md)。 |
+| [`android/`](android/) | Android 配套应用源码，包含共享看板界面与通知服务。 |
+| [`cloudflare/`](cloudflare/) | 将 HTTPS 和 WebSocket 请求转发至看板隧道的 Cloudflare Worker 源码。 |
 | [`docs/architecture/`](docs/architecture/) | 中英双语交互式 HTML 与 SVG 系统总览、预览、抓拍及处理流程架构图。 |
 | [`tests/`](tests/) | C++/Python 跨语言固件与服务端元数据契约测试（`test_firmware_contract.py`）。 |
 | [`Sentinel-Monitor-1.6.3.apk`](Sentinel-Monitor-1.6.3.apk) | Android 手机端配套应用（集成共享看板、远程消警、双向对讲与 Firebase 通知）。 |
-| [`Sentinel_Final_Presentation_L01_GP3.pptx`](Sentinel_Final_Presentation_L01_GP3.pptx) | EE3070 期末答辩演示文稿（Lab L01, Group GP3）。 |
 
 ## 主要功能
 
-- **运动触发采集：** PIR 唤醒深度睡眠中的 ESP32-S3，采集 5 张连拍照片（[`firmware/CameraWebServer_Samplecode/`](firmware/CameraWebServer_Samplecode/) 下为 `OV3660` 640 × 480 原始帧转 JPEG，[`firmware/camera/`](firmware/camera/) 下最高 1920 × 1080）及约 4–5 秒 16 kHz 单声道 `INMP441` 音频。通过光线传感器自动开启白光 LED 补光，并通过 HTTPS 按事件编号上传。
+- **运动触发采集：** PIR 唤醒深度睡眠中的 ESP32-S3，采集 5 张连拍照片（[`firmware/camera/`](firmware/camera/) 下为 `OV3660` 640 × 480 原始帧转 JPEG，[`firmware/camera/lan_preview/`](firmware/camera/lan_preview/) 下最高 1920 × 1080）及约 4–5 秒 16 kHz 单声道 `INMP441` 音频。通过光线传感器自动开启白光 LED 补光，并通过 HTTPS 按事件编号上传。
 - **局域网实时预览（可选 LCD 固件）：** LCD 直接接收摄像头的 320 × 240 MJPEG 视频。预览需要配对凭据和可续期会话；事件采集优先，会临时暂停预览。
 - **触屏配置与时钟：** Wi-Fi 和摄像头设置可以独立保存到 NVS，支持连接状态查看、UTC+8 网络校时，以及 USB 串口配置。
 - **共享与多账户网页监控后台 + Android 应用：** 默认启用免登录**共享看板模式**（`SHARED_DASHBOARD=1`），便于家庭成员直接查看门前动态、远程关闭警报与双向语音对讲；同时保留完整管理员/普通用户多账户隔离模式（`SHARED_DASHBOARD=0`）。
@@ -63,7 +64,7 @@ Sentinel 是一套低功耗无线运动触发家庭安防系统，结合门前 E
 | 触控 SDA / SCL / reset / interrupt | `1` / `3` / `2` / `4`；I2C 地址 `0x58` |
 | BOOT / 电池供电保持 | `0` / `7` |
 
-配置依据为[摄像头引脚](firmware/camera/main/camera_pins.h)、[摄像头设置](firmware/camera/main/project_settings.h)和 [LCD 板级驱动](firmware/lcd_viewer/src/board/board_port.cpp)。两块板上相同的 GPIO 编号不代表需要相互接线。
+配置依据为[摄像头引脚](firmware/camera/lan_preview/main/camera_pins.h)、[摄像头设置](firmware/camera/lan_preview/main/project_settings.h)和 [LCD 板级驱动](firmware/lcd_viewer/src/board/board_port.cpp)。两块板上相同的 GPIO 编号不代表需要相互接线。
 
 </details>
 
@@ -77,7 +78,7 @@ Sentinel 是一套低功耗无线运动触发家庭安防系统，结合门前 E
 
 [LCD 查看器](firmware/lcd_viewer/README.md)通过摄像头的 80 端口建立认证会话，再从 81 端口直接接收 MJPEG。两条连接均在可信局域网内通过 HTTP 携带配对 token，服务器不承担实时视频中转。摄像头同一时间只接受一个查看会话，租约为 30 秒，LCD 每 10 秒续期。
 
-PIR 触发采集时，[摄像头固件](firmware/camera/README.md)优先处理事件，将最多 5 张 FHD JPEG 复制到独立缓冲区，录制约 4 秒音频，再用独立的设备凭据通过 HTTPS 上传。采集及本地身份识别（如启用）结束后，若当前会话仍有效，预览即可恢复，无需等待服务器分析。使用身份固件时，人脸模板保存在摄像头本地，V2 上传包含身份元数据。上传成功仅表示证据已保存，不代表分析已经结束。
+PIR 触发采集时，[摄像头固件](firmware/camera/lan_preview/README.md)优先处理事件，将最多 5 张 FHD JPEG 复制到独立缓冲区，录制约 4 秒音频，再用独立的设备凭据通过 HTTPS 上传。采集及本地身份识别（如启用）结束后，若当前会话仍有效，预览即可恢复，无需等待服务器分析。使用身份固件时，人脸模板保存在摄像头本地，V2 上传包含身份元数据。上传成功仅表示证据已保存，不代表分析已经结束。
 
 [服务器](server/main.py)保存媒体和 SQLite 状态，并按事件和照片编号聚合图片。收集窗口默认 30 秒，到期时缺图事件进入人工复核。独立的 [worker](server/worker.py) 在 CPU 模式下将完整事件交由人工复核，在 GPU 模式下使用 YOLO 和 Qwen 分析，再应用事件策略。家人豁免默认关闭；不确定或分析失败的情况需要复核。网页按设备归属限制访问，摄像头独立轮询结果，仅在收到 `suspicious` 时报警；轮询超时不代表正常。
 
@@ -94,7 +95,7 @@ git clone https://github.com/benchan1228/3070_ESP32_camera.git
 cd 3070_ESP32_camera
 ```
 
-除特别说明外，以下命令均从仓库根目录执行。仓库不包含本地凭据、媒体/数据库、SDK、模型权重或生成的固件。如需在 AutoDL GPU 实例上启动与 [`firmware/CameraWebServer_Samplecode/`](firmware/CameraWebServer_Samplecode/SHARED-DASHBOARD.md) 配套的共享看板与 Cloudflare 隧道，请直接参考 [`server/AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md)。
+除特别说明外，以下命令均从仓库根目录执行。仓库不包含本地凭据、媒体/数据库、SDK、模型权重或生成的固件。如需在 AutoDL GPU 实例上启动与 [`firmware/camera/`](firmware/camera/SHARED-DASHBOARD.md) 配套的共享看板与 Cloudflare 隧道，请直接参考 [`server/AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md)。
 
 ### 2. 启动网页与 CPU 人工复核 worker
 
@@ -155,11 +156,13 @@ worker 使用 Unix 的 `fcntl` 模块。需要处理事件时，按前面的 Lin
 
 ### 4. 配置并准备摄像头
 
+主用门前摄像头的配置步骤见[共享看板固件指南](firmware/camera/SHARED-DASHBOARD.md)。以下步骤适用于支持局域网预览的备选固件。
+
 以下固件示例使用 **Windows PowerShell**，假设已安装 `arduino-cli`、加入 PATH，并准备好固定版本的 ESP32 core。先创建本地配置，保留已有文件：
 
 ```powershell
-if (-not (Test-Path 'firmware/camera/main/project_local.h')) {
-    Copy-Item 'firmware/camera/main/project_local.example.h' 'firmware/camera/main/project_local.h'
+if (-not (Test-Path 'firmware/camera/lan_preview/main/project_local.h')) {
+    Copy-Item 'firmware/camera/lan_preview/main/project_local.example.h' 'firmware/camera/lan_preview/main/project_local.h'
 }
 ```
 
@@ -177,16 +180,16 @@ if (-not (Test-Path 'firmware/camera/main/project_local.h')) {
 
 ```powershell
 # Preview and event capture; default 4 MB profile
-python firmware/camera/tools/build_arduino.py --cli arduino-cli --flash-size 4
+python firmware/camera/lan_preview/tools/build_arduino.py --cli arduino-cli --flash-size 4
 
 # Alternative: identity, local face templates and V2 uploads; at least 8 MB flash
-python firmware/camera/tools/prepare_face_models.py
-python firmware/camera/tools/build_arduino.py --cli arduino-cli --identity --flash-size 8
+python firmware/camera/lan_preview/tools/prepare_face_models.py
+python firmware/camera/lan_preview/tools/build_arduino.py --cli arduino-cli --identity --flash-size 8
 ```
 
 如果 CLI 使用独立的 SDK 配置，可追加 `--config-file <your-arduino-cli.yaml>`。Windows 构建目录应避免包含 `+` 字符。模型准备命令会下载固定版本的公开依赖。身份登记还需要已初始化的 `face_store`；默认不自动格式化，首次存储初始化需单独处理，避免清除已有模板。
 
-生成文件分别位于 `firmware/camera/build-camera_preview/output/` 或 `firmware/camera/build-camera_identity/output/`。这些命令只构建固件。实际烧录前核对板型、串口和分区布局，使用对应板子的上传流程；合并工厂镜像不保证保留已保存的数据。详见[摄像头说明](firmware/camera/README.md)。
+生成文件分别位于 `firmware/camera/lan_preview/build-camera_preview/output/` 或 `firmware/camera/lan_preview/build-camera_identity/output/`。这些命令只构建固件。实际烧录前核对板型、串口和分区布局，使用对应板子的上传流程；合并工厂镜像不保证保留已保存的数据。详见[摄像头说明](firmware/camera/lan_preview/README.md)。
 
 ### 5. 准备并配对 LCD
 

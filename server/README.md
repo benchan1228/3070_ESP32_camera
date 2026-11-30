@@ -17,7 +17,7 @@ The flat server deployment lives at `/root/autodl-tmp/dashboard`. FastAPI accept
 | `requirements-web.txt`, `requirements-worker.txt` | Web dependencies and additions to the existing Qwen environment |
 | `test_*.py`, `test/` | Regression tests and offline replay fixtures |
 | `run_tests.py`, `validate_event_processor.py` | Isolated CPU regression runner and real five-image preprocessing check |
-| `docs/` | [Login](docs/USER-LOGIN.md), [accounts and device ownership](docs/USER-SEPARATION.md) |
+| [Account setup](../README.md#3-create-users-and-register-the-camera) | Sign in, create users and assign a camera to an account in multi-user mode. |
 | `ai-data/` | Runtime databases, `incoming/`, retained `photos/`, accounts, and worker lock |
 | `photos/`, `logs/` | Existing historical photos and operational logs |
 

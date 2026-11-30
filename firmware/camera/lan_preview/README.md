@@ -27,22 +27,22 @@ For the full sensor pin map, see [camera_pins.h](main/camera_pins.h). For periph
 
 ## Configure the camera
 
-Register and assign the camera in the [server dashboard](../../server/README.md). From the repository root, create the local configuration if it is absent.
+Register and assign the camera in the [server dashboard](../../../server/README.md). From the repository root, create the local configuration if it is absent.
 
 ```powershell
-if (-not (Test-Path 'firmware/camera/main/project_local.h')) {
-    Copy-Item 'firmware/camera/main/project_local.example.h' 'firmware/camera/main/project_local.h'
+if (-not (Test-Path 'firmware/camera/lan_preview/main/project_local.h')) {
+    Copy-Item 'firmware/camera/lan_preview/main/project_local.example.h' 'firmware/camera/lan_preview/main/project_local.h'
 }
 ```
 
-Edit the Git-ignored `firmware/camera/main/project_local.h`.
+Edit the Git-ignored `firmware/camera/lan_preview/main/project_local.h`.
 
 | Setting | Value |
 | --- | --- |
 | `PROJECT_WIFI_SSID`, `PROJECT_WIFI_PASSWORD` | Credentials for a 2.4 GHz Wi-Fi network. For preview, the LCD and camera must be able to reach each other on the local network. |
 | `PROJECT_DEVICE_ID`, `PROJECT_DEVICE_TOKEN` | The exact device ID registered on the server and the upload token issued when the device was assigned. The camera uses this token for server requests. |
 | `PROJECT_UPLOAD_URL` | A device-reachable URL such as `https://your-server.example/api/device/upload`. Use this suffix for both profiles. The identity firmware derives the V2 URL from it. |
-| `PROJECT_PREVIEW_TOKEN` | An independent random pairing token using 24–128 URL-safe ASCII characters. Enter the same token on the [LCD viewer](../lcd_viewer/README.md). |
+| `PROJECT_PREVIEW_TOKEN` | An independent random pairing token using 24–128 URL-safe ASCII characters. Enter the same token on the [LCD viewer](../../lcd_viewer/README.md). |
 | `PROJECT_DEEP_SLEEP` | Keep this at `0` for on-demand preview. Setting it to `1` enables PIR-wake operation and disables the LAN preview service. |
 
 Server requests require working network time (SNTP) and an HTTPS certificate chain trusted by the firmware's built-in public CA bundle. Keep local credentials and personal media out of Git.
@@ -54,17 +54,17 @@ Use Python 3, Arduino CLI, and Arduino-ESP32 **3.3.12**. The build defaults to E
 Run this command from the repository root to build the 4 MB preview profile.
 
 ```powershell
-python firmware/camera/tools/build_arduino.py --cli arduino-cli --flash-size 4
+python firmware/camera/lan_preview/tools/build_arduino.py --cli arduino-cli --flash-size 4
 ```
 
-For the identity profile on an 8 MB board, prepare the ESP-DL models and verify that `human_face_detect.espdl` and `human_face_feat.espdl` exist and are nonempty in `firmware/camera/vendor/esp-dl-models/` before building. Preparation requires Python and network access and downloads model wrappers, weights, and their license from a pinned Espressif commit.
+For the identity profile on an 8 MB board, prepare the ESP-DL models and verify that `human_face_detect.espdl` and `human_face_feat.espdl` exist and are nonempty in `firmware/camera/lan_preview/vendor/esp-dl-models/` before building. Preparation requires Python and network access and downloads model wrappers, weights, and their license from a pinned Espressif commit.
 
 ```powershell
-python firmware/camera/tools/prepare_face_models.py
-python firmware/camera/tools/build_arduino.py --cli arduino-cli --identity --flash-size 8
+python firmware/camera/lan_preview/tools/prepare_face_models.py
+python firmware/camera/lan_preview/tools/build_arduino.py --cli arduino-cli --identity --flash-size 8
 ```
 
-If Arduino CLI uses a separate SDK configuration, pass `--config-file <path-to-arduino-cli.yaml>`. Build outputs are in `firmware/camera/build-camera_preview/output/` or `firmware/camera/build-camera_identity/output/`. Verify the board, serial port, and partition layout before flashing. A merged factory image can overwrite saved configuration and face templates.
+If Arduino CLI uses a separate SDK configuration, pass `--config-file <path-to-arduino-cli.yaml>`. Build outputs are in `firmware/camera/lan_preview/build-camera_preview/output/` or `firmware/camera/lan_preview/build-camera_identity/output/`. Verify the board, serial port, and partition layout before flashing. A merged factory image can overwrite saved configuration and face templates.
 
 Enrollment requires an initialized `face_store`. Automatic formatting is off by default. For deliberate first-time provisioning of that partition, enable `PROJECT_FACE_ALLOW_FORMAT=1` temporarily and restore it to `0` afterward. Back up existing face data before any operation that formats the partition.
 
@@ -74,4 +74,4 @@ Enrollment requires an initialized `face_store`. Automatic formatting is off by 
 - After the upload phase, the camera polls the event result every three seconds for up to 60 seconds. It alarms when it receives `suspicious` during that window. A `review` response ends polling, so a later manual decision may update the dashboard without triggering the camera.
 - The camera handles one event at a time. Motion requests may expire while uploads or result polling are in progress.
 
-See the [project README](../../README.md) for the system architecture and startup order.
+See the [project README](../../../README.md) for the system architecture and startup order.

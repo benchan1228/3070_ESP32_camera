@@ -1,7 +1,7 @@
 """Build the preview profile with installed Arduino ESP32 3.3.12, without global changes."""
 from pathlib import Path
 import argparse,shutil,subprocess,sys
-p=argparse.ArgumentParser();p.add_argument('--cli',default=r'E:/application/Arduino_IDE/Arduino IDE/resources/app/lib/backend/resources/arduino-cli.exe');p.add_argument('--fqbn',default='esp32:esp32:esp32s3:PSRAM=opi,PartitionScheme=huge_app');p.add_argument('--flash-size',type=int,choices=[4,8,16]);p.add_argument('--config-file');p.add_argument('--identity',action='store_true');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--cli',default='arduino-cli');p.add_argument('--fqbn',default='esp32:esp32:esp32s3:PSRAM=opi,PartitionScheme=huge_app');p.add_argument('--flash-size',type=int,choices=[4,8,16]);p.add_argument('--config-file');p.add_argument('--identity',action='store_true');a=p.parse_args()
 flash=a.flash_size or (8 if a.identity else 4)
 if a.identity and flash<8:p.error('The identity/model profile requires at least 8 MB Flash; select preview for a 4 MB board.')
 if 'FlashSize=' in a.fqbn:p.error('Set flash capacity only through --flash-size.')

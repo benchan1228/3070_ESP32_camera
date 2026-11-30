@@ -32,7 +32,7 @@ class FirmwareMetadataContractTests(unittest.TestCase):
         compiler=os.environ.get('CXX') or shutil.which('g++')
         if not compiler:raise AssertionError('A native g++ compiler is required for the firmware contract test')
         cls.executable=Path(cls.build.name)/('identity_json.exe' if os.name=='nt' else 'identity_json')
-        camera=ROOT/'firmware/camera'
+        camera=ROOT/'firmware/camera/lan_preview'
         command=[compiler,'-std=c++17','-static','-static-libgcc','-static-libstdc++',
                  '-I'+str(camera/'vendor/cjson'),str(camera/'tests/test_identity_json.cpp'),
                  str(camera/'main/project_identity_json.cpp'),str(camera/'vendor/cjson/cJSON.c'),

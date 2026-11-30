@@ -1,1 +1,8 @@
-{"wifi_ssid":"YOUR_2_4_GHZ_WIFI","wifi_password":"YOUR_WIFI_PASSWORD","camera_host":"192.168.1.123","token":"YOUR_CAMERA_PREVIEW_TOKEN","control_port":80,"stream_port":81}
+{
+  "wifi_ssid": "",
+  "wifi_password": "",
+  "camera_host": "",
+  "token": "",
+  "control_port": 80,
+  "stream_port": 81
+}

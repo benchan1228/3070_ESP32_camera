@@ -6,15 +6,14 @@ shared with anyone who can access the dashboard.
 
 ## Before flashing
 
-- Keep the existing `DEVICE_ID` (`esp32-camera-1`) and `DEVICE_UPLOAD_TOKEN` in
-  `project_settings.h`. The token is a camera credential, not a user password.
-- Keep the fixed Worker upload URL:
-  `https://ee3070.panben218031.workers.dev/api/device/upload`.
-  When the Cloudflare Quick Tunnel restarts, update the Worker's `SERVER` address.
-  The Arduino upload URL stays the same; ngrok is no longer used.
-- Check the Wi-Fi name and password in `wifi_settings.h`, or the existing
-  `wifi_settings.example.h` fallback if there is no private settings file.
-- Open `CameraWebServer_Samplecode.ino`. Use Arduino-ESP32 3.3.12,
+- In `project_settings.h`, set `DEVICE_ID` and `DEVICE_UPLOAD_TOKEN` to the ID
+  and private upload token registered for this camera on your server.
+- Set `LOCAL_DASHBOARD_UPLOAD_URL` to your Worker's HTTPS address followed by
+  `/api/device/upload`. Set `SERVER` in the [Cloudflare Worker](../../cloudflare/cloudflare-worker.mjs)
+  to your current tunnel URL and deploy the Worker again after each tunnel restart.
+- Copy `wifi_settings.example.h` to `wifi_settings.h` and enter the name and
+  password of your 2.4 GHz Wi-Fi network.
+- Open [`camera.ino`](camera.ino). Use Arduino-ESP32 3.3.12,
   ESP32S3 Dev Module, OPI PSRAM and 16 MB flash. The sketch includes its own
   `partitions.csv`. USB CDC On Boot should match the USB connection you use.
 - No GPIO wiring changes are required. The firmware has not been flashed for you.
@@ -67,6 +66,6 @@ does not enable exemptions or change the YOLO/Qwen behaviour policy.
 
 Do not publish populated credentials or a compiled firmware image containing them.
 
-Cleanup backup: the sibling folder
+The November cleanup used a local backup named
 `CameraWebServer_Samplecode-backup-20261116-194319`.
 Reopen the sketch before uploading so Arduino IDE loads the edited files from disk.

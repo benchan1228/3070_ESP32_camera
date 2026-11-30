@@ -1,6 +1,6 @@
 # LCD Viewer
 
-The LCD viewer is a touchscreen terminal for the ESP32 monitoring system. It shows live video from the camera over the local network, displays connection status and time, and lets you set up Wi-Fi and camera pairing on the board. See the [system guide](../../README.md), [camera firmware](../camera/README.md), and [monitoring server](../../server/README.md).
+The LCD viewer is a touchscreen terminal for the ESP32 monitoring system. It shows live video from the camera over the local network, displays connection status and time, and lets you set up Wi-Fi and camera pairing on the board. See the [system guide](../../README.md), [camera firmware](../camera/lan_preview/README.md), and [monitoring server](../../server/README.md).
 
 ## Hardware
 

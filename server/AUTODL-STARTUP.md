@@ -33,7 +33,7 @@ cd /root/autodl-tmp/dashboard
 ./cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:8000
 ```
 
-When a Quick Tunnel URL (`https://*.trycloudflare.com`) is generated, update the `SERVER` target in the Cloudflare Worker (`https://ee3070.panben218031.workers.dev`) if routing camera uploads through the fixed Worker endpoint.
+When a Quick Tunnel URL (`https://*.trycloudflare.com`) is generated, update the `SERVER` target in the [Cloudflare Worker](../cloudflare/cloudflare-worker.mjs) and deploy it to your fixed Worker endpoint if routing camera uploads through it.
 
 ## Quick Alarm & Demo Verification
 

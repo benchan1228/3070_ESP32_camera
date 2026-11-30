@@ -19,6 +19,12 @@ venv/
 *.exe
 *.dll
 
+# Android Gradle cache, SDK path and local signing keys
+/android/.gradle/
+/android/local.properties
+/android/**/*.jks
+/android/**/*.keystore
+
 # Local credentials, Wi-Fi secrets & device provisioning
 .env
 .env.*

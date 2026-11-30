@@ -1,6 +1,6 @@
 from pathlib import Path
 import urllib.request,hashlib,json
-root=Path('/root/autodl-tmp/dashboard/face-models');root.mkdir(exist_ok=True)
+root=Path(__file__).resolve().parent/'face-models';root.mkdir(exist_ok=True)
 items=[('face_detection_yunet','face_detection_yunet_2023mar.onnx'),('face_recognition_sface','face_recognition_sface_2021dec.onnx')]
 for folder,name in items:
  pointer=urllib.request.urlopen('https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/'+folder+'/'+name,timeout=30).read().decode()

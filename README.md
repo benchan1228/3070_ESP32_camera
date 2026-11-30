@@ -10,19 +10,20 @@ Sentinel is a wireless, motion-triggered home surveillance system combining an E
 
 | Path | Description |
 | --- | --- |
-| [`firmware/CameraWebServer_Samplecode/`](firmware/CameraWebServer_Samplecode/) | **Primary wireless doorway firmware** (Arduino-ESP32): PIR deep sleep, `OV3660` 640 × 480 raw-to-JPEG burst (5 photos) + 5 s `INMP441` audio, HTTPS upload via Cloudflare, 30 s pulsing alarm, and two-way `I2S` intercom (`90 s` idle keep-awake). See [`SHARED-DASHBOARD.md`](firmware/CameraWebServer_Samplecode/SHARED-DASHBOARD.md) and [`AUDIO-SETUP.md`](firmware/CameraWebServer_Samplecode/AUDIO-SETUP.md). |
-| [`firmware/camera/`](firmware/camera/) | Alternative modular camera firmware profile supporting 1920 × 1080 capture, LAN MJPEG preview for the LCD viewer, and optional on-device face identity (`V2` upload protocol). |
+| [`firmware/camera/`](firmware/camera/) | **Primary wireless doorway firmware** (Arduino-ESP32): PIR deep sleep, `OV3660` 640 × 480 raw-to-JPEG burst (5 photos) + 5 s `INMP441` audio, HTTPS upload via Cloudflare, 30 s pulsing alarm, and two-way `I2S` intercom (`90 s` idle keep-awake). See [`SHARED-DASHBOARD.md`](firmware/camera/SHARED-DASHBOARD.md) and [`AUDIO-SETUP.md`](firmware/camera/AUDIO-SETUP.md). |
+| [`firmware/camera/lan_preview/`](firmware/camera/lan_preview/) | Alternative modular camera firmware profile supporting 1920 × 1080 capture, LAN MJPEG preview for the LCD viewer, and optional on-device face identity (`V2` upload protocol). |
 | [`firmware/lcd_viewer/`](firmware/lcd_viewer/) | Optional **Waveshare ESP32-S3-Touch-LCD-2.8 V2** local LAN MJPEG touchscreen viewer (`LVGL 8.3.10`). |
 | [`server/`](server/) | FastAPI ingestion & dashboard (`main.py`), `YOLOv8n` + `Qwen2.5-VL-7B` + LoRA worker (`worker.py`), `behavior_safety.py` self-consistency verifier, `YuNet` + `SFace` family recognition (`server_faces.py`), two-way intercom (`intercom_api.py`), Firebase push, and 35 automated test suites (`run_tests.py`). See [`AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md). |
+| [`android/`](android/) | Android companion app source, including the shared dashboard and notification services. |
+| [`cloudflare/`](cloudflare/) | Cloudflare Worker source for forwarding HTTPS and WebSocket requests to the dashboard tunnel. |
 | [`docs/architecture/`](docs/architecture/) | Interactive bilingual HTML & SVG system, preview, capture, and processing architecture diagrams. |
 | [`tests/`](tests/) | Cross-language C++/Python firmware-to-server metadata contract tests (`test_firmware_contract.py`). |
 | [`Sentinel-Monitor-1.6.3.apk`](Sentinel-Monitor-1.6.3.apk) | Android companion app wrapping the shared dashboard, remote alarm silence, intercom, and Firebase notification hooks. |
-| [`Sentinel_Final_Presentation_L01_GP3.pptx`](Sentinel_Final_Presentation_L01_GP3.pptx) | Final EE3070 presentation slide deck (Lab L01, Group GP3). |
 
 ## Features
 
-- **Motion-triggered evidence:** PIR wake from deep sleep captures a five-photo burst (`640 × 480` raw-to-JPEG on `OV3660` in [`firmware/CameraWebServer_Samplecode/`](firmware/CameraWebServer_Samplecode/), or up to `1920 × 1080` in [`firmware/camera/`](firmware/camera/)) alongside ~4–5 seconds of 16 kHz mono `INMP441` audio. A light sensor controls white LED dark-scene illumination; uploads retain event and frame identifiers over HTTPS.
-- **Local live view (optional LCD profile):** the LCD receives 320 × 240 MJPEG directly from the camera (`firmware/camera/`). Viewing uses an authenticated, renewable session. Event capture has priority and temporarily pauses preview.
+- **Motion-triggered evidence:** PIR wake from deep sleep captures a five-photo burst (`640 × 480` raw-to-JPEG on `OV3660` in [`firmware/camera/`](firmware/camera/), or up to `1920 × 1080` in [`firmware/camera/lan_preview/`](firmware/camera/lan_preview/)) alongside ~4–5 seconds of 16 kHz mono `INMP441` audio. A light sensor controls white LED dark-scene illumination; uploads retain event and frame identifiers over HTTPS.
+- **Local live view (optional LCD profile):** the LCD receives 320 × 240 MJPEG directly from the camera (`firmware/camera/lan_preview/`). Viewing uses an authenticated, renewable session. Event capture has priority and temporarily pauses preview.
 - **Touchscreen setup:** independently configure Wi-Fi and camera pairing, save settings in NVS, view connection status and show a UTC+8 network-synchronized clock. USB serial provisioning is also available.
 - **Shared & multi-user web dashboard + Android app:** defaults to passwordless **Shared Dashboard mode** (`SHARED_DASHBOARD=1`) for household doorway monitoring, while preserving full administrator/viewer multi-user authentication (`SHARED_DASHBOARD=0`), device ownership, event history, burst recordings, remote alarm silence, and full two-way intercom.
 - **Two assessment modes with VLM safety verification:** a CPU worker queues evidence for human review; the GPU worker uses `YOLOv8n` person gating and `Qwen2.5-VL-7B` (LoRA-adapted) for multi-frame event assessment. [`behavior_safety.py`](server/behavior_safety.py) verifies cited frame indices and narrative consistency, retrying once on original uncropped frames before escalating unresolved conflicts to manual review. The camera activates its 30-second pulsing sound/light alarm only on `suspicious` events.
@@ -63,7 +64,7 @@ The camera and display are **separate boards** connected over Wi-Fi. GPIO number
 | Touch SDA / SCL / reset / interrupt | `1` / `3` / `2` / `4`; I2C address `0x58` |
 | BOOT / battery power hold | `0` / `7` |
 
-The source references are [camera pins](firmware/camera/main/camera_pins.h), [camera settings](firmware/camera/main/project_settings.h) and [LCD board support](firmware/lcd_viewer/src/board/board_port.cpp). Matching GPIO numbers on the two boards do not imply a wired connection between them.
+The source references are [camera pins](firmware/camera/lan_preview/main/camera_pins.h), [camera settings](firmware/camera/lan_preview/main/project_settings.h) and [LCD board support](firmware/lcd_viewer/src/board/board_port.cpp). Matching GPIO numbers on the two boards do not imply a wired connection between them.
 
 </details>
 
@@ -77,7 +78,7 @@ The diagram connects the camera, LCD viewer, server and browser in one view, inc
 
 The [LCD viewer](firmware/lcd_viewer/README.md) opens an authenticated session on camera port 80 and receives MJPEG directly on port 81. Both use the pairing token over HTTP on a trusted LAN; the server does not relay live video. The camera allows one viewing session with a 30-second lease, renewed by the LCD every 10 seconds.
 
-PIR capture takes priority over preview. The [camera firmware](firmware/camera/README.md) copies up to five FHD JPEGs into owned memory, records approximately four seconds of audio, and uploads evidence over HTTPS using separate device credentials. Preview can resume after capture and any local identity processing if the current session is still valid, without waiting for server assessment. With identity firmware, face templates stay on the camera and V2 uploads include identity metadata. Upload acknowledgement means the evidence was saved, not that assessment has finished.
+PIR capture takes priority over preview. The [camera firmware](firmware/camera/lan_preview/README.md) copies up to five FHD JPEGs into owned memory, records approximately four seconds of audio, and uploads evidence over HTTPS using separate device credentials. Preview can resume after capture and any local identity processing if the current session is still valid, without waiting for server assessment. With identity firmware, face templates stay on the camera and V2 uploads include identity metadata. Upload acknowledgement means the evidence was saved, not that assessment has finished.
 
 The [server](server/main.py) persists media and SQLite state, then groups frames by event and frame index. Incomplete events enter manual review when the collection window expires, 30 seconds by default. A separate [worker](server/worker.py) routes complete events to human review in CPU mode or YOLO/Qwen assessment and event policy in GPU mode. Family exemptions are disabled by default; uncertain or failed assessments require review. The dashboard limits access by device ownership. The camera polls for results and alarms only on `suspicious`; a timeout is not a normal verdict.
 
@@ -94,7 +95,7 @@ git clone https://github.com/benchan1228/3070_ESP32_camera.git
 cd 3070_ESP32_camera
 ```
 
-Commands below run from the repository root unless stated otherwise. Local credentials, media/databases, SDKs, model weights and generated firmware are not included in the repository. For the AutoDL GPU + Cloudflare Quick Tunnel production deployment used with [`firmware/CameraWebServer_Samplecode/`](firmware/CameraWebServer_Samplecode/SHARED-DASHBOARD.md), see [`server/AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md).
+Commands below run from the repository root unless stated otherwise. Local credentials, media/databases, SDKs, model weights and generated firmware are not included in the repository. For the AutoDL GPU + Cloudflare Quick Tunnel production deployment used with [`firmware/camera/`](firmware/camera/SHARED-DASHBOARD.md), see [`server/AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md).
 
 ### 2. Start the web application and CPU review worker
 
@@ -155,11 +156,13 @@ The worker uses the Unix `fcntl` module. For event processing, use the Linux/WSL
 
 ### 4. Configure and prepare the camera
 
+For the primary doorway camera, follow the [shared dashboard firmware guide](firmware/camera/SHARED-DASHBOARD.md). The steps below configure the optional LAN preview firmware.
+
 The following firmware examples use **Windows PowerShell**, an installed `arduino-cli` on PATH and the pinned ESP32 core. Preserve an existing local configuration:
 
 ```powershell
-if (-not (Test-Path 'firmware/camera/main/project_local.h')) {
-    Copy-Item 'firmware/camera/main/project_local.example.h' 'firmware/camera/main/project_local.h'
+if (-not (Test-Path 'firmware/camera/lan_preview/main/project_local.h')) {
+    Copy-Item 'firmware/camera/lan_preview/main/project_local.example.h' 'firmware/camera/lan_preview/main/project_local.h'
 }
 ```
 
@@ -177,16 +180,16 @@ Choose **one** build profile that matches the board's actual capacity:
 
 ```powershell
 # Preview and event capture; default 4 MB profile
-python firmware/camera/tools/build_arduino.py --cli arduino-cli --flash-size 4
+python firmware/camera/lan_preview/tools/build_arduino.py --cli arduino-cli --flash-size 4
 
 # Alternative: identity, local face templates and V2 uploads; at least 8 MB flash
-python firmware/camera/tools/prepare_face_models.py
-python firmware/camera/tools/build_arduino.py --cli arduino-cli --identity --flash-size 8
+python firmware/camera/lan_preview/tools/prepare_face_models.py
+python firmware/camera/lan_preview/tools/build_arduino.py --cli arduino-cli --identity --flash-size 8
 ```
 
 Supply `--config-file <your-arduino-cli.yaml>` if the CLI uses a separate installed SDK configuration. On Windows, use a simple build path without `+` characters. The model preparation command downloads pinned public inputs. Identity enrollment also needs an initialized `face_store`; automatic formatting is disabled, so first-time storage provisioning must be handled deliberately without erasing existing templates.
 
-Build outputs are in `firmware/camera/build-camera_preview/output/` or `firmware/camera/build-camera_identity/output/`. These commands build firmware only. Use a board-appropriate upload procedure after confirming the board, port and partition layout; do not assume a merged factory image preserves saved data. See the [camera guide](firmware/camera/README.md).
+Build outputs are in `firmware/camera/lan_preview/build-camera_preview/output/` or `firmware/camera/lan_preview/build-camera_identity/output/`. These commands build firmware only. Use a board-appropriate upload procedure after confirming the board, port and partition layout; do not assume a merged factory image preserves saved data. See the [camera guide](firmware/camera/lan_preview/README.md).
 
 ### 5. Prepare and pair the LCD
 
