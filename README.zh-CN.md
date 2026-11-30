@@ -1,6 +1,6 @@
 # Sentinel — ESP32-S3 智能门前监控摄像头、AI 服务器与共享看板
 
-[English](README.md) | **简体中文**
+[English](README.md) | [繁體中文](README.zh-TW.md) | **简体中文**
 
 Sentinel 是一套低功耗无线运动触发家庭安防系统，结合门前 ESP32-S3 智能摄像头、FastAPI + YOLOv8n + Qwen2.5-VL 云端推理服务（通过 Cloudflare HTTPS 隧道接入）、浏览器/Android 共享看板，以及可选的 2.8 英寸局域网触屏查看器。
 
@@ -13,12 +13,12 @@ Sentinel 是一套低功耗无线运动触发家庭安防系统，结合门前 E
 | [`firmware/camera/`](firmware/camera/) | **主用无线门前低功耗固件**（Arduino-ESP32）：PIR 深度睡眠唤醒、`OV3660` 640 × 480 原始帧软件 JPEG 编码（5 连拍）+ 5 秒 `INMP441` 录音、Cloudflare HTTPS 上传、30 秒脉冲声光报警与双工 `I2S` 语音对讲（空闲 90 秒保活）。详见 [`SHARED-DASHBOARD.md`](firmware/camera/SHARED-DASHBOARD.md) 与 [`AUDIO-SETUP.md`](firmware/camera/AUDIO-SETUP.md)。 |
 | [`firmware/camera/lan_preview/`](firmware/camera/lan_preview/) | 备选模块化摄像头固件配置，支持 1920 × 1080 抓拍、LCD 局域网 MJPEG 实时预览及可选板端人脸身份识别（`V2` 上传协议）。 |
 | [`firmware/lcd_viewer/`](firmware/lcd_viewer/) | 可选 **Waveshare ESP32-S3-Touch-LCD-2.8 V2** 局域网触屏查看器固件（`LVGL 8.3.10`）。 |
-| [`server/`](server/) | FastAPI 接收与监控后台（`main.py`）、`YOLOv8n` + `Qwen2.5-VL-7B` + LoRA 推理进程（`worker.py`）、`behavior_safety.py` 自洽性校验、服务端 `YuNet` + `SFace` 熟人识别（`server_faces.py`）、双向语音对讲（`intercom_api.py`）、Firebase 推送及 35 套自动化测试（`run_tests.py`）。详见 [`AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md)。 |
+| [`server/`](server/) | FastAPI 接收与监控后台（`main.py`）、`YOLOv8n` + `Qwen2.5-VL-7B` + LoRA 推理进程（`worker.py`）、`behavior_safety.py` 自洽性校验、服务端 `YuNet` + `SFace` 熟人识别（`server_faces.py`）、双向语音对讲（`intercom_api.py`）、Firebase 推送及 服务端自动化测试（`run_tests.py`）。详见 [`AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md)。 |
 | [`android/`](android/) | Android 配套应用源码，包含共享看板界面与通知服务。 |
+| [`android/apk/Sentinel-Monitor-1.6.3.apk`](android/apk/Sentinel-Monitor-1.6.3.apk) | Android 手机端配套应用（集成共享看板、远程消警、双向对讲与 Firebase 通知）。 |
 | [`cloudflare/`](cloudflare/) | 将 HTTPS 和 WebSocket 请求转发至看板隧道的 Cloudflare Worker 源码。 |
 | [`docs/architecture/`](docs/architecture/) | 中英双语交互式 HTML 与 SVG 系统总览、预览、抓拍及处理流程架构图。 |
 | [`tests/`](tests/) | C++/Python 跨语言固件与服务端元数据契约测试（`test_firmware_contract.py`）。 |
-| [`Sentinel-Monitor-1.6.3.apk`](Sentinel-Monitor-1.6.3.apk) | Android 手机端配套应用（集成共享看板、远程消警、双向对讲与 Firebase 通知）。 |
 
 ## 主要功能
 
@@ -237,10 +237,10 @@ LoRA 目录必须包含 `adapter_config.json` 和 `adapter_model.safetensors`。
 | 理解预览暂停 | PIR 采集、成员登记和身份处理可能暂停视频；超过 1 秒没有成功解码新帧时，当前显示的画面会标为过期。相关任务完成后，有效会话可以恢复。 |
 | 触发事件采集 | 摄像头启动后等待约 30 秒 PIR 预热，再触发运动。采集、上传和结果轮询不依赖 LCD 是否正在查看。 |
 | 查看与复核事件 | 用设备所属普通用户登录 `/`，查看事件、图片和录音。CPU 模式需要人工判断；**Keep** 需填写描述，**Dismiss** 删除该复核项保留的图片，**Retry** 将满足条件的完整事件重新入队。 |
-| 登记家人 | 使用已分配、在线且启用身份功能的摄像头，在 `/members` 添加成员并开始登记。一次只让一人面对摄像头并适当变化角度，设备需在 120 秒内采集 3 个一致样本；等待登记确认。 |
+| 登记家人 | 打开 **Family members**（`/members`），添加姓名，然后选择并保存同一人的 1–5 张清晰照片（JPEG、PNG 或 WebP）。服务器会从每张通过检查的照片中提取人脸模板。 |
 | 使用音频 | 在后台播放事件录音；对讲功能把浏览器麦克风音频发送到摄像头扬声器，需要麦克风权限、安全的浏览器环境，以及可用的摄像头。 |
 | 时钟与背光 | SNTP 校时后显示 UTC+8。已有 Wi-Fi 配置且未预览/进入 Setup 时，背光在唤醒或计时重置后 30 秒关闭，可用 BOOT 唤醒；Wi-Fi 仍保持连接。 |
 
 Wi-Fi 密码、配对/上传 token、初始管理员凭据、SQLite 数据库、个人图片/音频及本地人脸模板均应保留在 Git 之外。手机推送还需要独立配置 Firebase 项目并注册客户端，不属于基础监控启动的必需项。
 
-**English guide:** [Switch to English](README.md)
+[English](README.md) | [繁體中文](README.zh-TW.md) | **简体中文**

@@ -1,6 +1,6 @@
 # Sentinel — ESP32-S3 Smart Doorway Camera, AI Server & Shared Dashboard
 
-**English** | [简体中文](README.zh-CN.md)
+**English** | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
 Sentinel is a wireless, motion-triggered home surveillance system combining an ESP32-S3 doorway camera, a FastAPI + YOLOv8n + Qwen2.5-VL backend (with Cloudflare HTTPS ingress), a shared browser/Android dashboard, and an optional 2.8-inch local touchscreen viewer.
 
@@ -13,12 +13,12 @@ Sentinel is a wireless, motion-triggered home surveillance system combining an E
 | [`firmware/camera/`](firmware/camera/) | **Primary wireless doorway firmware** (Arduino-ESP32): PIR deep sleep, `OV3660` 640 × 480 raw-to-JPEG burst (5 photos) + 5 s `INMP441` audio, HTTPS upload via Cloudflare, 30 s pulsing alarm, and two-way `I2S` intercom (`90 s` idle keep-awake). See [`SHARED-DASHBOARD.md`](firmware/camera/SHARED-DASHBOARD.md) and [`AUDIO-SETUP.md`](firmware/camera/AUDIO-SETUP.md). |
 | [`firmware/camera/lan_preview/`](firmware/camera/lan_preview/) | Alternative modular camera firmware profile supporting 1920 × 1080 capture, LAN MJPEG preview for the LCD viewer, and optional on-device face identity (`V2` upload protocol). |
 | [`firmware/lcd_viewer/`](firmware/lcd_viewer/) | Optional **Waveshare ESP32-S3-Touch-LCD-2.8 V2** local LAN MJPEG touchscreen viewer (`LVGL 8.3.10`). |
-| [`server/`](server/) | FastAPI ingestion & dashboard (`main.py`), `YOLOv8n` + `Qwen2.5-VL-7B` + LoRA worker (`worker.py`), `behavior_safety.py` self-consistency verifier, `YuNet` + `SFace` family recognition (`server_faces.py`), two-way intercom (`intercom_api.py`), Firebase push, and 35 automated test suites (`run_tests.py`). See [`AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md). |
+| [`server/`](server/) | FastAPI ingestion & dashboard (`main.py`), `YOLOv8n` + `Qwen2.5-VL-7B` + LoRA worker (`worker.py`), `behavior_safety.py` self-consistency verifier, `YuNet` + `SFace` family recognition (`server_faces.py`), two-way intercom (`intercom_api.py`), Firebase push, and automated server tests (`run_tests.py`). See [`AUTODL-STARTUP.md`](server/AUTODL-STARTUP.md). |
 | [`android/`](android/) | Android companion app source, including the shared dashboard and notification services. |
+| [`android/apk/Sentinel-Monitor-1.6.3.apk`](android/apk/Sentinel-Monitor-1.6.3.apk) | Android companion app wrapping the shared dashboard, remote alarm silence, intercom, and Firebase notification hooks. |
 | [`cloudflare/`](cloudflare/) | Cloudflare Worker source for forwarding HTTPS and WebSocket requests to the dashboard tunnel. |
 | [`docs/architecture/`](docs/architecture/) | Interactive bilingual HTML & SVG system, preview, capture, and processing architecture diagrams. |
 | [`tests/`](tests/) | Cross-language C++/Python firmware-to-server metadata contract tests (`test_firmware_contract.py`). |
-| [`Sentinel-Monitor-1.6.3.apk`](Sentinel-Monitor-1.6.3.apk) | Android companion app wrapping the shared dashboard, remote alarm silence, intercom, and Firebase notification hooks. |
 
 ## Features
 
@@ -237,10 +237,10 @@ The LoRA directory must contain `adapter_config.json` and `adapter_model.safeten
 | Understand a paused preview | PIR capture, enrollment or identity processing may pause video. Frames older than one second are marked stale; a valid session can resume after camera work completes. |
 | Capture an event | Allow the PIR warm-up period of approximately 30 seconds after camera startup, then trigger motion. The camera captures, uploads and polls the event result independently of LCD viewing. |
 | Review events | Sign in as the assigned viewer at `/`. Inspect events, images and recordings. CPU-mode events require a human decision. **Keep** requires a description; **Dismiss** deletes the retained review images; **Retry** requeues an eligible complete event. |
-| Enroll a family member | With an online, assigned identity-enabled camera, open `/members`, add a member and start enrollment. Present one person with varied face angles; the device needs three consistent samples within 120 seconds. Wait for confirmed registration. |
+| Enroll a family member | Open **Family members** (`/members`), add a name, then choose and save 1–5 clear JPEG, PNG or WebP photos of the same person. The server builds a face template from each accepted photo. |
 | Use audio | Play event recordings in the dashboard. Talkback sends browser microphone audio to the camera speaker; it needs microphone permission, a secure browser context and an available camera. |
 | Read clock / power state | The LCD shows UTC+8 after SNTP synchronization. With saved Wi-Fi and no active viewing/Setup, the backlight turns off 30 seconds after its wake/reset trigger; BOOT wakes it. Wi-Fi stays connected. |
 
 Keep Wi-Fi credentials, pairing/upload tokens, initial admin credentials, SQLite databases, personal images/audio and local face templates outside Git. Optional mobile push additionally requires a configured Firebase project and a registered client; it is separate from basic monitoring.
 
-**中文使用说明：** [切换到简体中文](README.zh-CN.md)
+**English** | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
